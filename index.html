@@ -1,0 +1,1479 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Petalnote · 소리로 피는 꽃</title>
+<meta name="description" content="노래를 부르거나 연주하면, 작은 점 수만 개가 모여 꽃 한 송이로 피어납니다.">
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<style>
+  /* 밤하늘에 꽃 하나. 글자는 두지 않고, 조작은 물러나 있다가 손이 닿을 때만 떠오른다. 다 피면 빛 물결과 꽃가루가 인다. 마이크로 들으며 피울 수도 있다.
+     --bloom 은 지금 핀 꽃의 빛깔을 따라 바뀐다 (build() 에서 정함) */
+  :root {
+    --night: #050406;
+    --ink: #ece3d4;                         /* 한지빛 흰색 */
+    --ink-2: rgba(236, 227, 212, 0.68);
+    --ink-3: rgba(236, 227, 212, 0.56);
+    --line: rgba(236, 227, 212, 0.16);
+    --line-2: rgba(236, 227, 212, 0.3);
+    --bloom: 240, 140, 150;                 /* r, g, b */
+    --bloom-ink: rgb(250, 200, 205);
+    --ease: cubic-bezier(0.16, 1, 0.3, 1);
+    --ui: "Pretendard Variable", "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;   /* 글꼴은 Pretendard 하나 */
+  }
+  html, body { margin: 0; height: 100%; background: var(--night); overflow: hidden; color: var(--ink); font-family: var(--ui); -webkit-font-smoothing: antialiased; }
+  canvas { display: block; }
+  ::selection { background: rgba(var(--bloom), 0.35); color: #fff; }
+
+  /* 아래 한 줄: 처음 한마디, 노래 읽는 중, 오류 */
+  #hint { position: fixed; left: 0; right: 0; bottom: 156px; margin: 0; text-align: center; font: 500 17px/1.5 var(--ui); letter-spacing: -0.005em; color: var(--ink-2);
+    pointer-events: none; opacity: 0; transition: opacity 1s var(--ease); }
+  body.fresh #hint, body.status #hint { opacity: 1; }
+  #hint { text-shadow: 0 1px 14px rgba(5, 4, 6, 0.95), 0 1px 3px rgba(5, 4, 6, 0.9); }   /* 꽃 위에 겹쳐도 읽히게 */
+  #hint .err { color: #f0a58c; }
+  #hint small { display: block; margin-top: 4px; font: 400 13px/1.5 var(--ui); letter-spacing: 0; color: var(--ink-3); }
+
+  /* 아래: 조작 줄 */
+  #scrim { position: fixed; left: 0; right: 0; bottom: 0; height: 240px; pointer-events: none; background: linear-gradient(to top, rgba(5, 4, 6, 0.92), rgba(5, 4, 6, 0)); transition: opacity 1.2s var(--ease); }
+  #dock { position: fixed; left: 50%; bottom: clamp(18px, 4vh, 36px); transform: translateX(-50%); width: max-content; max-width: calc(100vw - 32px);
+    display: flex; flex-direction: column; align-items: center; gap: 14px; transition: opacity 0.9s var(--ease), transform 0.9s var(--ease); }
+  .row { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; }
+  button { font: 500 14px/1 var(--ui); letter-spacing: 0.01em; color: var(--ink); background: transparent; border: 1px solid var(--line-2); border-radius: 999px;
+    height: 44px; padding: 0 18px; display: inline-flex; align-items: center; gap: 8px; cursor: pointer;
+    transition: background-color 0.25s var(--ease), border-color 0.25s var(--ease), color 0.25s var(--ease); }
+  button svg { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+  button:hover { background: rgba(236, 227, 212, 0.08); border-color: rgba(236, 227, 212, 0.5); }
+  button:active { background: rgba(236, 227, 212, 0.14); }
+  button:focus-visible { outline: 2px solid rgb(var(--bloom)); outline-offset: 3px; }
+  button.primary { border-color: rgba(var(--bloom), 0.75); background: rgba(var(--bloom), 0.16); color: #fff; }
+  button.primary:hover { background: rgba(var(--bloom), 0.28); border-color: rgb(var(--bloom)); }
+  button.icon { width: 44px; padding: 0; justify-content: center; }
+  /* 다 피면 저장 단추가 꽃빛으로 깨어난다 */
+  button.ready { border-color: rgba(var(--bloom), 0.8); background: rgba(var(--bloom), 0.2); color: #fff; }
+  /* 악기: 작은 칩. 고른 것만 꽃빛으로 */
+  .inst button { height: 32px; padding: 0 13px; font-size: 13px; border-color: transparent; color: var(--ink-3); }
+  .inst button:hover { color: var(--ink); background: rgba(236, 227, 212, 0.06); border-color: transparent; }
+  .inst button[aria-checked="true"] { color: var(--bloom-ink); border-color: rgba(var(--bloom), 0.55); background: rgba(var(--bloom), 0.1); }
+  .inst .sep { width: 1px; height: 14px; background: var(--line-2); margin: 0 4px; }
+  /* 마이크로 듣는 중: 다섯 점이 소리 크기만큼 켜진다 */
+  .meter { height: 44px; padding: 0 14px 0 6px; display: inline-flex; align-items: center; gap: 5px; font-size: 13px; color: var(--ink-2); }
+  .meter i { width: 5px; height: 5px; border-radius: 50%; background: var(--bloom-ink); opacity: 0.3; transition: opacity 0.08s linear; }
+  .meter i.on { opacity: 1; }
+  .meter i:last-of-type { margin-right: 7px; }
+  #time { font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; min-width: 92px; text-align: center; }
+  [hidden] { display: none !important; }
+  /* 저작권: 오른쪽 아래 가장자리, 조용하게 */
+  /* 오른쪽 아래 가장자리: 언어 바꾸기 · 저작권 */
+  #foot { position: fixed; right: clamp(16px, 2.6vw, 30px); bottom: clamp(10px, 1.8vh, 18px); display: flex; align-items: center; gap: 2px; z-index: 3; font-size: 11px; line-height: 1; color: var(--ink-3); }
+  #foot .dot { opacity: 0.7; }
+  #credit { margin: 0 0 0 4px; letter-spacing: 0.02em; }
+  button.lang { height: 26px; padding: 0 6px; border: 0; border-radius: 4px; font: 400 11px/1 var(--ui); letter-spacing: 0.02em; color: var(--ink-2); background: transparent; }
+  button.lang:hover { color: var(--ink); background: rgba(236, 227, 212, 0.08); border-color: transparent; }
+  #bar { position: fixed; left: 0; bottom: 0; height: 2px; width: 0; background: rgb(var(--bloom)); transition: background-color 1.6s var(--ease); }
+
+  /* 가만히 있으면 꽃만 남는다 */
+  body.idle #dock { opacity: 0; transform: translate(-50%, 10px); pointer-events: none; }
+  body.idle #scrim { opacity: 0; }
+  body.idle { cursor: none; }
+  body.hideui #dock, body.hideui #scrim, body.hideui #hint { opacity: 0 !important; pointer-events: none; }
+
+  /* 노래를 끌어 오면: 점선 원 */
+  #drop { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; pointer-events: none;
+    background: radial-gradient(circle at 50% 50%, rgba(var(--bloom), 0.12), rgba(5, 4, 6, 0.78) 60%); opacity: 0; transition: opacity 0.4s var(--ease); }
+  #drop .ring { width: 200px; height: 200px; border-radius: 50%; border: 3px dotted rgba(var(--bloom), 0.85); transform: scale(0.9); transition: transform 0.6s var(--ease); }
+  #drop p { margin: 0; font: 500 22px/1.4 var(--ui); letter-spacing: -0.01em; }
+  body.dragging #drop { opacity: 1; }
+  body.dragging #drop .ring { transform: scale(1); }
+
+  @media (max-width: 960px) { #dock { bottom: 50px; } }   /* 화면이 좁으면 조작 줄이 오른쪽 아래 글자 줄과 겹치지 않게 올린다 */
+  @media (max-width: 560px) {
+    #hint { bottom: 196px; font-size: 15px; }
+    #dock { gap: 10px; }
+    .inst { flex-wrap: nowrap; overflow-x: auto; max-width: calc(100vw - 32px); justify-content: flex-start; scrollbar-width: none; }
+    button { padding: 0 14px; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition-duration: 0.01ms !important; } }
+</style>
+</head>
+<body class="fresh">
+<p id="hint"></p>
+<div id="scrim"></div>
+<nav id="dock" data-t-aria="dock" aria-label="Petalnote 조작">
+  <div class="row inst" id="instRow" role="radiogroup" data-t-aria="inst" aria-label="악기">
+    <button role="radio" data-inst="handpan" aria-checked="true" data-t="i_handpan">핸드팬</button>
+    <button role="radio" data-inst="gayageum" aria-checked="false" data-t="i_gayageum">가야금</button>
+    <button role="radio" data-inst="harp" aria-checked="false" data-t="i_harp">하프</button>
+    <button role="radio" data-inst="kalimba" aria-checked="false" data-t="i_kalimba">칼림바</button>
+    <button role="radio" data-inst="musicbox" aria-checked="false" data-t="i_musicbox">오르골</button>
+    <span class="sep" aria-hidden="true"></span>
+    <button id="bMidi" data-t-title="midiTitle" title="MIDI 건반 연결">MIDI</button>
+  </div>
+  <div class="row" id="liveRow">
+    <button id="bSong" class="primary"><svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg><span data-t="song">노래 올리기</span></button>
+    <button id="bMic"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0"/><path d="M12 17.5V21"/></svg><span data-t="mic">마이크로 듣기</span></button>
+    <button id="bNew"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.2"/><circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="19" r="1.6"/><circle cx="5" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/><circle cx="7" cy="7" r="1"/><circle cx="17" cy="7" r="1"/><circle cx="7" cy="17" r="1"/><circle cx="17" cy="17" r="1"/></svg><span data-t="new">새 꽃</span></button>
+    <button id="bSave" class="icon" data-t-title="save" data-t-aria="save" title="이미지로 저장" aria-label="이미지로 저장"><svg viewBox="0 0 24 24"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg></button>
+  </div>
+  <div class="row" id="songRow" hidden>
+    <button id="bRestart" class="icon" data-t-title="restart" data-t-aria="restart" title="처음부터" aria-label="처음부터"><svg viewBox="0 0 24 24"><path d="M4 5v6h6"/><path d="M5.5 15a7 7 0 1 0 1.6-7.2L4 11"/></svg></button>
+    <button id="bPause" class="icon primary" title="멈춤" aria-label="멈춤"><svg viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"/></svg></button>
+    <span id="time">0:00 / 0:00</span>
+    <button id="bSong2"><svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg><span data-t="song2">다른 노래</span></button>
+    <button id="bLive"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M8 6v7M12 6v7M16 6v7"/></svg><span data-t="live">직접 연주</span></button>
+    <button id="bSave2" class="icon" data-t-title="save" data-t-aria="save" title="이미지로 저장" aria-label="이미지로 저장"><svg viewBox="0 0 24 24"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg></button>
+  </div>
+  <div class="row" id="micRow" hidden>
+    <span class="meter" id="micMeter" role="status"><i></i><i></i><i></i><i></i><i></i><span data-t="listening">듣는 중</span></span>
+    <button id="bMicStop" class="primary"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg><span data-t="micStop">그만 듣기</span></button>
+    <button id="bNew3"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.2"/><circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="19" r="1.6"/><circle cx="5" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/><circle cx="7" cy="7" r="1"/><circle cx="17" cy="7" r="1"/><circle cx="7" cy="17" r="1"/><circle cx="17" cy="17" r="1"/></svg><span data-t="new">새 꽃</span></button>
+    <button id="bSave3" class="icon" data-t-title="save" data-t-aria="save" title="이미지로 저장" aria-label="이미지로 저장"><svg viewBox="0 0 24 24"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg></button>
+  </div>
+  <input id="file" type="file" accept="audio/*" hidden>
+</nav>
+<div id="bar"></div>
+<footer id="foot"><button id="lang" class="lang" lang="en">English</button><span class="dot" aria-hidden="true">·</span><p id="credit">© 2026 OkJimin</p></footer>
+<div id="drop" aria-hidden="true"><div class="ring"></div><p data-t="drop">여기에 노래를 놓으세요</p></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// ------------------------------------------------------------
+// Petalnote: 점꽃 엔진 하나에 입력 두 갈래를 붙인다.
+//   1) 노래 파일: 미리 통째로 분석 → 꽃 종류·색·모양과 자랄 시점(온셋)을 정하고, 재생하며 그 시점마다 한 부분씩 자란다.
+//      노래가 끝날 즈음 꽃이 다 핀다. 같은 노래는 같은 꽃이 나온다.
+//   2) 직접 연주: 키보드·클릭·MIDI의 음 하나가 한 부분.
+//   두 입력 모두 note(세기) 하나로 엔진에 들어간다.
+// 꽃: 꽃무릇·모란·연꽃·국화·수국 / 악기: 가야금·하프·칼림바·핸드팬·오르골
+// ------------------------------------------------------------
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  function clamp(x, a, b) { return Math.max(a, Math.min(b, x)); }
+
+  // ================= 무작위 (씨앗이 같으면 같은 꽃) =================
+  function mulberry(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; var t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+  var rng = Math.random;
+  function rnd(a, b) { return a + rng() * (b - a); }
+  function gauss() { return (rng() + rng() + rng() - 1.5) / 1.5; }
+
+  // ================= 색과 꽃 종류 =================
+  var PALETTES = {
+    '자주': { base: [0.46, 0.05, 0.34], hi: [0.84, 0.34, 0.68], dk: [0.20, 0.00, 0.14], st: [0.66, 0.12, 0.46], an: [1.0, 0.80, 0.40] },
+    '진홍': { base: [0.78, 0.03, 0.07], hi: [1.00, 0.22, 0.20], dk: [0.42, 0.00, 0.04], st: [0.85, 0.05, 0.10], an: [1.0, 0.62, 0.12] },
+    '주홍': { base: [0.92, 0.30, 0.06], hi: [1.00, 0.62, 0.28], dk: [0.50, 0.10, 0.02], st: [0.95, 0.40, 0.10], an: [1.0, 0.85, 0.30] },
+    '분홍': { base: [0.92, 0.40, 0.55], hi: [1.00, 0.74, 0.82], dk: [0.55, 0.15, 0.28], st: [0.95, 0.50, 0.62], an: [1.0, 0.85, 0.45] },
+    '흰빛': { base: [0.80, 0.78, 0.86], hi: [1.00, 0.98, 0.96], dk: [0.48, 0.46, 0.58], st: [0.90, 0.88, 0.94], an: [1.0, 0.85, 0.35] },
+    '노랑': { base: [0.95, 0.70, 0.10], hi: [1.00, 0.92, 0.50], dk: [0.60, 0.30, 0.02], st: [0.95, 0.75, 0.20], an: [1.0, 0.85, 0.30] },
+    '하늘': { base: [0.30, 0.50, 0.92], hi: [0.68, 0.82, 1.00], dk: [0.14, 0.20, 0.50], st: [0.50, 0.65, 0.95], an: [0.9, 0.95, 1.0] },
+    '보라': { base: [0.50, 0.34, 0.88], hi: [0.80, 0.68, 1.00], dk: [0.24, 0.14, 0.48], st: [0.65, 0.50, 0.95], an: [1.0, 0.95, 0.8] }
+  };
+  // pals: 소리가 어두울수록 앞쪽 색, 밝을수록 뒤쪽 색 / def: 직접 연주 때 기본 색 / inst: 어울리는 악기
+  var TYPES = {
+    lily:  { name: '꽃무릇', pals: ['자주', '진홍', '주홍', '분홍', '흰빛'], def: '진홍', inst: 'gayageum' },
+    peony: { name: '모란',   pals: ['자주', '진홍', '분홍', '흰빛'],         def: '분홍', inst: 'gayageum' },
+    lotus: { name: '연꽃',   pals: ['자주', '분홍', '흰빛'],                 def: '분홍', inst: 'handpan' },
+    mum:   { name: '국화',   pals: ['자주', '주홍', '노랑', '흰빛'],         def: '노랑', inst: 'harp' },
+    hydra: { name: '수국',   pals: ['보라', '하늘', '분홍'],                 def: '하늘', inst: 'musicbox' }
+  };
+  var TYPE_KEYS = Object.keys(TYPES);
+
+  // ================= 꽃 설계 → 점 =================
+  function v(x, y, z) { return new THREE.Vector3(x, y, z); }
+  var LIGHT = v(-0.4, 0.8, 0.6).normalize(), UP = v(0, 1, 0);
+  function mix(a, b, t) { return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; }
+  function shade(c, k) { return [c[0] * k, c[1] * k, c[2] * k]; }
+  function frame(d) {
+    var u1 = Math.abs(d.y) < 0.9 ? UP.clone().cross(d).normalize() : v(1, 0, 0).cross(d).normalize();
+    return [u1, d.clone().cross(u1).normalize()];
+  }
+  function around(fr, a) { return fr[0].clone().multiplyScalar(Math.cos(a)).add(fr[1].clone().multiplyScalar(Math.sin(a))); }
+  // 꽃잎 폭 모양 (s: 밑동 0 → 끝 1, 최대 1)
+  var WIDTH = {
+    lily:    function (s) { return Math.pow(Math.sin(Math.PI * Math.min(1, s * 1.08 + 0.04)), 0.6); },
+    round:   function (s) { return Math.pow(Math.sin(Math.PI * Math.min(0.985, Math.pow(s, 1.6) * 0.97 + 0.03)), 0.5); },   // 끝 쪽이 넓고 둥긂 (모란·수국)
+    pointed: function (s) { return Math.pow(Math.sin(Math.PI * Math.pow(s, 0.85)), 0.9); },                                // 가운데가 넓고 끝이 뾰족 (연꽃·잎)
+    strap:   function (s) { return Math.min(1, s * 8) * Math.sqrt(Math.max(0, 1 - Math.pow(s, 6))); }                      // 가늘고 긴 띠 (국화)
+  };
+  function petalColor(m, pal, s, tt) {
+    var a = Math.abs(tt), col;
+    if (m === 'lily') {
+      col = mix(pal.base, pal.hi, Math.min(1, a * 0.9 + rng() * 0.15));
+      if (a < 0.12) col = mix(col, pal.dk, 0.45);
+      col = mix(col, pal.dk, Math.max(0, s - 0.85) * 2.5);
+    } else if (m === 'grad') {   // 밑동 짙게 → 끝과 가장자리 밝게
+      col = mix(pal.dk, pal.base, Math.min(1, s * 2.2));
+      col = mix(col, pal.hi, Math.min(1, a * 0.35 + Math.max(0, s - 0.6) * 0.6 + rng() * 0.1));
+    } else if (m === 'tip') {    // 밑동 흰빛 → 끝에 색 (연꽃)
+      col = mix(mix(pal.hi, [1, 1, 1], 0.4), pal.base, Math.min(1, Math.pow(s, 1.3) * (0.85 + 0.3 * a) + rng() * 0.06));
+      col = mix(col, pal.dk, Math.max(0, s - 0.93) * 3);
+    } else {                     // 잎
+      col = mix(pal.base, pal.hi, Math.min(1, a * 0.7 + rng() * 0.25));
+      if (a < 0.07) col = mix(col, mix(pal.hi, [1, 1, 0.8], 0.3), 0.6);
+    }
+    return col;
+  }
+  var LEAF_PAL = { base: [0.10, 0.30, 0.11], hi: [0.32, 0.56, 0.22] };
+
+  // ================= 씨앗 꽃: 씨앗 하나로 꽃의 모든 값을 고른다 =================
+  function hsl(h, s, l) {
+    h = ((h % 360) + 360) % 360 / 60; s = clamp(s, 0, 1); l = clamp(l, 0, 1);
+    var c = (1 - Math.abs(2 * l - 1)) * s, x = c * (1 - Math.abs(h % 2 - 1)), m = l - c / 2, r, g, b;
+    if (h < 1) { r = c; g = x; b = 0; } else if (h < 2) { r = x; g = c; b = 0; } else if (h < 3) { r = 0; g = c; b = x; }
+    else if (h < 4) { r = 0; g = x; b = c; } else if (h < 5) { r = x; g = 0; b = c; } else { r = c; g = 0; b = x; }
+    return [r + m, g + m, b + m];
+  }
+  function colorName(h, s, l) {
+    h = ((h % 360) + 360) % 360;
+    if (s < 0.32 && l > 0.7) return '흰빛';
+    var n = h < 12 || h >= 350 ? '빨강' : h < 40 ? '주황' : h < 68 ? '노랑' : h < 165 ? '연두' : h < 200 ? '청록' : h < 250 ? '파랑' : h < 290 ? '보라' : h < 330 ? '자주' : '분홍';
+    return (l > 0.68 ? '연' : l < 0.4 ? '짙은 ' : '') + n;
+  }
+  var FORM_NAME = { single: '한 송이', umbel: '우산꽃', spike: '꽃이삭', spray: '꽃가지', dome: '공꽃' };
+  var SHAPE_NAME = { lily: '뒤로 말린 꽃잎', round: '둥근 꽃잎', pointed: '뾰족한 꽃잎', strap: '가는 꽃잎' };
+
+  // bias: 노래 분석값 {fast, bright, dens, dyn} (0~1). 없으면 그것도 씨앗이 고른다
+  function genGenome(seed, bias) {
+    var R = mulberry(seed ^ 0x5bd1e995);
+    function r(a, b) { return a + R() * (b - a); }
+    function ri(a, b) { return Math.floor(r(a, b + 0.999)); }
+    function pick(w) { var tot = 0, k; for (k in w) tot += w[k]; var x = R() * tot; for (k in w) { x -= w[k]; if (x <= 0) return k; } return k; }
+    var B = bias || { fast: R(), bright: R(), dens: R(), dyn: R() };
+    var g = { type: 'gen', seed: seed | 0 };
+    // 꽃 구조: 느린 노래는 한 송이, 빠르면 우산꽃·꽃가지, 음이 빽빽하면 꽃이삭·공꽃
+    g.form = pick({ single: 1.3 + 1.2 * (1 - B.fast), umbel: 0.4 + 1.3 * B.fast, spike: 0.3 + 1.1 * B.dens, spray: 0.4 + 0.8 * B.fast, dome: 0.15 + 1.3 * B.dens * B.bright });
+    g.shape = g.form === 'dome' ? pick({ round: 2, pointed: 1 })
+      : pick({ lily: 0.5 + 1.0 * B.fast, round: 0.6 + 1.0 * (1 - B.fast), pointed: 1, strap: 0.5 + 0.8 * B.bright });
+    // 꽃잎 겹·장수·크기·휨
+    var maxLayers = { single: 7, umbel: 2, spike: 2, spray: 3, dome: 1 }[g.form];
+    g.layers = g.form === 'single' ? (g.shape === 'lily' ? ri(1, 3) : ri(2, maxLayers)) : ri(1, maxLayers);
+    g.perLayer = g.form === 'dome' ? ri(4, 5) : { lily: ri(3, 6), round: ri(4, 8), pointed: ri(5, 10), strap: ri(12, 22) }[g.shape];
+    g.L = g.form === 'dome' ? r(0.04, 0.06) : r(0.2, 0.36);
+    g.Lshrink = r(0.45, 0.95);
+    g.aspect = { lily: 0.14, round: 0.45, pointed: 0.36, strap: 0.1 }[g.shape] * r(0.7, 1.3);
+    if (g.shape === 'lily') { g.th0Out = g.th0In = r(0.25, 0.5); g.curlOut = r(1.6, 2.9) * (0.7 + 0.5 * B.fast); g.curlIn = g.curlOut * r(0.7, 1); }
+    else { g.th0Out = r(0.9, 1.55); g.th0In = r(0.15, Math.min(0.7, g.th0Out)); g.curlOut = r(-0.4, 0.9); g.curlIn = r(-1.0, 0.2); }
+    if (g.form === 'dome') { g.th0Out = g.th0In = r(1.1, 1.4); g.curlOut = g.curlIn = r(-0.3, 0.1); }
+    g.cup = r(0, 0.9); g.ruffle = r(0, 0.004) + 0.012 * B.dyn * R(); g.rf = r(10, 40);
+    g.twist = R() < 0.5 ? 0.5 : (3 - Math.sqrt(5)) / 2;   // 겹마다 반 칸 또는 황금각만큼 엇갈림
+    // 색: 어두운 소리는 짙은 빨강·자주·보라, 밝은 소리는 노랑·주황·하늘·흰빛 쪽으로
+    var h, s, l;
+    if (R() < 0.1 + 0.25 * B.bright * B.bright) { h = r(0, 360); s = r(0.05, 0.3); l = r(0.8, 0.9); }
+    else {
+      h = +pick({ 355: 1.5 + 1.5 * (1 - B.bright), 338: 1.5, 315: 1 + (1 - B.bright), 285: 0.8 + (1 - B.bright), 245: 0.5, 210: 0.6 + 0.6 * B.bright, 48: 0.6 + 1.4 * B.bright, 28: 0.6 + 0.8 * B.bright, 10: 0.8 }) + r(-14, 14);
+      s = r(0.55, 0.95); l = r(0.42, 0.62) + 0.12 * (B.bright - 0.5);
+    }
+    var h2 = R() < 0.35 ? h + (R() < 0.5 ? -1 : 1) * r(25, 60) : h + r(-10, 10);   // 셋 중 하나꼴로 두 빛깔 꽃잎
+    g.pal = { base: hsl(h, s, l), hi: hsl(h2, s * 0.85, Math.min(0.9, l + r(0.08, 0.22))), dk: hsl(h - r(0, 15), s * 1.1, l * r(0.35, 0.55)) };
+    g.colorName = colorName(h, s, l);
+    g.cmode = g.shape === 'lily' ? 'lily' : pick({ grad: 2, tip: 1, lily: 0.6 });
+    // 꽃술
+    g.center = g.form === 'dome' ? 'dot' : {
+      lily: pick({ long: 4, short: 1 }), round: pick({ short: 2, disc: 1, none: 0.4 }),
+      pointed: pick({ short: 2, pod: 1, disc: 0.6 }), strap: pick({ disc: 4, short: 1 }) }[g.shape];
+    g.st = hsl(h + r(-10, 10), s, Math.min(0.85, l + 0.1)); g.an = hsl(r(35, 55), r(0.7, 1), r(0.55, 0.7));
+    g.centerCol = R() < 0.6 ? hsl(r(40, 55), r(0.7, 0.95), r(0.45, 0.6)) : hsl(r(15, 35), r(0.4, 0.7), r(0.2, 0.35));   // 노란 꽃심 / 갈색 꽃심
+    // 구조별 값
+    g.blooms = { single: 1, umbel: ri(4, 8), spike: ri(12, 22), spray: ri(3, 5), dome: 0 }[g.form];
+    g.groups = ri(16, 26);
+    g.leaves = g.form === 'umbel' && g.shape === 'lily' ? ri(0, 1) : ri(0, 3);
+    g.leafW = r(0.05, 0.13); g.leafL = r(0.2, 0.36);
+    var lh = r(85, 140); g.leafPal = { base: hsl(lh, r(0.35, 0.6), r(0.2, 0.28)), hi: hsl(lh + r(-10, 10), r(0.35, 0.6), r(0.4, 0.52)) };
+    g.stemTop = { single: r(-0.05, 0.2), umbel: r(0.1, 0.25), spike: r(0.45, 0.7), spray: r(-0.1, 0.1), dome: r(-0.15, 0.0) }[g.form];
+    g.stemR = r(0.013, 0.024);
+    return g;
+  }
+  // 한 송이의 겹별 값. 점 수를 미리 맞추려고 makeFlower 밖에 둔다 (무작위 없음)
+  function bloomSpecs(g, sc) {
+    var out = [];
+    for (var li = 0; li < g.layers; li++) {
+      var t = g.layers > 1 ? li / (g.layers - 1) : 0;
+      out.push({ cnt: Math.max(3, Math.round(g.perLayer * (1 - 0.2 * t))), L: g.L * sc * (1 - (1 - g.Lshrink) * t), th0: g.th0Out + (g.th0In - g.th0Out) * t, curl: g.curlOut + (g.curlIn - g.curlOut) * t, t: t });
+    }
+    return out;
+  }
+  function petalMetric(L, g) { return L * Math.sqrt(L * g.aspect); }
+  function bloomMetric(g, sc) { var m = 0; bloomSpecs(g, sc).forEach(function (s) { m += s.cnt * petalMetric(s.L, g); }); return m; }
+  function designLabel(d) { return d.type === 'gen' ? d.colorName + ' ' + FORM_NAME[d.form] + ' (' + SHAPE_NAME[d.shape] + ')' : d.palette + ' ' + TYPES[d.type].name; }
+
+  // 설계값 d: { type, seed, palette, florets, curl, petalLen, stamenLen, layers, ruffle, outer, rings, groups }
+  function makeFlower(d) {
+    rng = mulberry(d.seed);
+    var P = [], C = [], S = [], parts = [], cur = null;
+    var pal = PALETTES[d.palette] || PALETTES['진홍'];
+    function beginPart() { cur = { from: P.length / 3, sl: [] }; }
+    function endPart() { cur.to = P.length / 3; parts.push(cur); cur = null; }
+    function add(p, col, size, sLocal) { P.push(p.x, p.y, p.z); C.push(col[0], col[1], col[2]); S.push(size); cur.sl.push(clamp(sLocal, 0, 1)); }
+
+    // 꽃잎 하나: 축 ax에서 바깥 방향 r 쪽으로 기울며 뻗는다. 각도 th0에서 시작해 curl만큼 더 휜다(음수면 안으로 오므림)
+    function petal(F, ax, r, o) {
+      var w = ax.clone().cross(r).normalize(), wf = WIDTH[o.shape || 'lily'];
+      var steps = 50, pts = [], tans = [], pos = F.clone();
+      for (var k = 0; k <= steps; k++) {
+        var s = k / steps, th = o.th0 + o.curl * Math.pow(s, 1.35);
+        var tan = ax.clone().multiplyScalar(Math.cos(th)).add(r.clone().multiplyScalar(Math.sin(th)));
+        pts.push(pos.clone()); tans.push(tan);
+        pos.add(tan.clone().multiplyScalar(o.L / steps));
+      }
+      var ph = rng() * 10, pl = o.pal || pal, sl0 = o.sl0 || 0, slk = o.slk == null ? 1 : o.slk;
+      for (var i = 0; i < o.n; i++) {
+        var s = Math.pow(rng(), 0.85), k = Math.min(steps, Math.round(s * steps));
+        var tt = gauss(), W = o.W * wf(s);
+        if (o.face) w = tans[k].clone().cross(o.face).normalize();   // 잎: 면이 face 쪽(관람자)을 보게
+        var nrm = tans[k].clone().cross(w).normalize();
+        var wave = (o.ruffle || 0) * Math.pow(Math.abs(tt), 1.5) * Math.sin(s * (o.rf || 30) + tt * 3 + ph);
+        var p = pts[k].clone().add(w.clone().multiplyScalar(tt * W)).add(nrm.clone().multiplyScalar(wave + 0.0015 * gauss()));
+        if (o.cup) p.add(ax.clone().multiplyScalar(o.cup * W * tt * tt));   // 가장자리가 위로 들려 오목해진다
+        var lit = (0.38 + 0.62 * Math.abs(nrm.dot(LIGHT))) * (o.dim || 1);
+        add(p, shade(petalColor(o.cmode || 'lily', pl, s, tt), lit), o.size || 0.0058, sl0 + s * slk);
+      }
+    }
+    // 줄기: 밑동 y −1.05 → top, 6구간
+    var bend = rnd(-1, 1), stemTop = 0.2;
+    function stemAt(s) { return v(0.06 * bend * Math.sin(s * 2.4), -1.05 + (stemTop + 1.05) * s, 0.05 * s * s); }
+    function stem(top, R0) {
+      stemTop = top;
+      for (var seg = 0; seg < 6; seg++) {
+        beginPart();
+        for (var i = 0; i < 520; i++) {
+          var sl = rng(), s = (seg + sl) / 6;
+          var c = stemAt(s), t = stemAt(Math.min(1, s + 0.01)).sub(stemAt(Math.max(0, s - 0.01))).normalize();
+          var a1 = v(1, 0, 0).cross(t).normalize(), a2 = t.clone().cross(a1);
+          var ph = rng() * Math.PI * 2, R = R0 * (1 - 0.35 * s) * (0.85 + 0.15 * rng());
+          var n = a1.clone().multiplyScalar(Math.cos(ph)).add(a2.clone().multiplyScalar(Math.sin(ph)));
+          var lit = 0.45 + 0.55 * Math.max(0, n.dot(LIGHT));
+          add(c.clone().add(n.multiplyScalar(R)), shade(mix([0.16, 0.38, 0.14], [0.46, 0.66, 0.26], rng() * 0.6 + s * 0.3), lit), 0.0075, sl);
+        }
+        endPart();
+      }
+      return stemAt(1);
+    }
+    // 잎 한 장 = 한 부분: 줄기 s 지점에서 방위각 az 쪽으로
+    function leaf(s, az, L, W, lp) {
+      beginPart();
+      var o = v(Math.cos(az), 0, Math.sin(az));
+      petal(stemAt(s), UP, o, { L: L, W: W, shape: 'pointed', th0: rnd(0.8, 1.0), curl: rnd(0.8, 1.1), ruffle: 0.004, rf: 18, n: Math.round(1500 * clamp(L * W / 0.026, 0.5, 1.4)), cmode: 'leaf', pal: lp || LEAF_PAL, size: 0.0062,
+        face: v(rnd(-0.3, 0.3), 0.5, 1).normalize() });
+      endPart();
+    }
+    // 수술 한 가닥 (꽃무릇용, 길게 뻗어 위로 휨)
+    function stamen(F, dd, r, L, stc, anc, sl0, slk) {
+      stc = stc || pal.st; anc = anc || pal.an; sl0 = sl0 || 0; slk = slk == null ? 1 : slk;
+      var pos = F.clone(), th0 = rnd(0.35, 0.6), steps = Math.max(30, Math.round(110 * L / 0.55));
+      for (var k = 0; k < steps; k++) {
+        var s = k / steps, th = th0 - 1.05 * s;
+        var tan = dd.clone().multiplyScalar(Math.cos(th)).add(r.clone().multiplyScalar(Math.sin(th))).add(UP.clone().multiplyScalar(0.35 * s)).normalize();
+        pos.add(tan.multiplyScalar(L / steps));
+        add(pos.clone().add(v(gauss(), gauss(), gauss()).multiplyScalar(0.0012)), mix(stc, mix(stc, [1, 1, 1], 0.35), rng() * 0.6), 0.0045, sl0 + s * slk);
+      }
+      for (var j = 0; j < 26; j++) add(pos.clone().add(v(gauss(), gauss() * 0.6, gauss()).multiplyScalar(0.007 * Math.min(1, L / 0.4))), mix(anc, [1, 0.95, 0.6], rng() * 0.6), 0.0055, sl0 + slk);
+    }
+    // 짧은 수술 다발 (모란·연꽃): 중심 F 둘레 반지름 r0~r1에서 위·바깥으로
+    function shortStamens(F, ax, fr, count, r0, r1, len, sl0, slk, anc) {
+      for (var j = 0; j < count; j++) {
+        var a = rng() * Math.PI * 2, rr = rnd(r0, r1), rad = around(fr, a);
+        var base = F.clone().add(rad.clone().multiplyScalar(rr));
+        var dir = ax.clone().multiplyScalar(0.85).add(rad.clone().multiplyScalar(0.55)).normalize(), L = len * rnd(0.8, 1.2);
+        for (var k = 0; k < 12; k++) { var s = k / 12; add(base.clone().add(dir.clone().multiplyScalar(L * s)), mix([1, 0.86, 0.45], [1, 0.95, 0.7], rng()), 0.0035, sl0 + s * slk * 0.8); }
+        var tip = base.clone().add(dir.clone().multiplyScalar(L));
+        for (var k = 0; k < 4; k++) add(tip.clone().add(v(gauss(), gauss(), gauss()).multiplyScalar(0.003)), anc || [1, 0.75, 0.15], 0.0048, sl0 + slk);
+      }
+    }
+    // 연밥 모양 꽃심 (반지름 PR)
+    function pod(HEAD, AX, fr, PR, sl0, slk) {
+      var T = HEAD.clone().add(AX.clone().multiplyScalar(PR * 1.1)), holes = [[0, 0]];
+      for (var k = 0; k < 6; k++) holes.push([Math.cos(k * Math.PI / 3) * 0.6, Math.sin(k * Math.PI / 3) * 0.6]);
+      var nTop = Math.round(700 * clamp(PR / 0.065, 0.3, 1.2)), nSide = Math.round(nTop * 0.7);
+      for (var i = 0; i < nTop; i++) {
+        var a = rng() * Math.PI * 2, u = Math.sqrt(rng()), x = Math.cos(a) * u, y = Math.sin(a) * u, hole = false;
+        for (var k = 0; k < holes.length; k++) if ((x - holes[k][0]) * (x - holes[k][0]) + (y - holes[k][1]) * (y - holes[k][1]) < 0.025) hole = true;
+        add(T.clone().add(around(fr, a).multiplyScalar(u * PR)), hole ? [0.4, 0.45, 0.12] : mix([0.82, 0.85, 0.35], [0.95, 0.95, 0.55], rng()), 0.005, sl0 + slk * (0.5 + 0.5 * u));
+      }
+      for (var i = 0; i < nSide; i++) {
+        var a = rng() * Math.PI * 2, s = rng();
+        add(HEAD.clone().lerp(T, s).add(around(fr, a).multiplyScalar(PR * (0.45 + 0.55 * s))), mix([0.55, 0.65, 0.2], [0.8, 0.82, 0.35], s), 0.005, sl0 + slk * s * 0.5);
+      }
+    }
+    // 동그란 꽃심 (국화·해바라기 같은)
+    function disc(C, AX, fr, rd, col, n, sl0, slk) {
+      for (var i = 0; i < n; i++) {
+        var a = rng() * Math.PI * 2, u = Math.sqrt(rng());
+        var p = C.clone().add(around(fr, a).multiplyScalar(u * rd)).add(AX.clone().multiplyScalar(rd * 0.55 * (1 - u * u)));
+        add(p, shade(mix(col, mix(col, [1, 1, 0.8], 0.4), rng() * 0.6 + (1 - u) * 0.2), 0.75 + 0.25 * rng()), 0.0045, sl0 + slk * u);
+      }
+    }
+
+    // 씨앗 꽃 한 송이. plan: 'one'(부르는 쪽이 부분을 연다) / 'three'(짝수 꽃잎·홀수 꽃잎·꽃술) / 숫자 k(겹마다 k부분 + 꽃술)
+    // D: 꽃잎 크기 1당 점 수, opt: { pre: 첫 부분에 먼저 그릴 것, slOff, slMul }
+    function bloom(F, AX, g, sc, plan, D, opt) {
+      opt = opt || {};
+      var fr = frame(AX), rot = rng() * Math.PI * 2, specs = bloomSpecs(g, sc), groups = {}, order = [];
+      var slOff = opt.slOff || 0, slMul = opt.slMul == null ? 1 : opt.slMul, one = plan === 'one';
+      specs.forEach(function (sp, li) {
+        var off = rot + li * g.twist * 2 * Math.PI / sp.cnt, Fl = F.clone().add(AX.clone().multiplyScalar(0.06 * g.L * sc * li));
+        for (var j = 0; j < sp.cnt; j++) {
+          var key = one ? 0 : plan === 'three' ? j % 2 : li * 100 + j % plan;
+          if (!groups[key]) { groups[key] = []; order.push(key); }
+          var L = sp.L * rnd(0.92, 1.08);
+          groups[key].push([Fl, around(fr, off + j / sp.cnt * Math.PI * 2 + rnd(-0.1, 0.1)), {
+            L: L, W: L * g.aspect, shape: g.shape, th0: sp.th0 + rnd(-0.08, 0.08), curl: sp.curl + rnd(-0.15, 0.15), cup: g.cup,
+            ruffle: g.ruffle * Math.min(1, sc * 1.5), rf: g.rf, n: clamp(Math.round(D * petalMetric(L, g)), 18, 3200), cmode: g.cmode, pal: g.pal,
+            dim: 1 - 0.3 * sp.t, size: sc < 0.5 ? 0.0048 : 0.0056, sl0: slOff + (one ? slMul * 0.1 * sp.t : 0), slk: one ? slMul * 0.75 : 1 }]);
+        }
+      });
+      order.sort(function (a, b) { return a - b; });
+      order.forEach(function (key, gi) {
+        if (!one) beginPart();
+        if (gi === 0 && opt.pre) opt.pre();
+        groups[key].forEach(function (pp) { petal(pp[0], AX, pp[1], pp[2]); });
+        if (!one) endPart();
+      });
+      if (g.center === 'none') return;
+      if (!one) beginPart();
+      var cs0 = one ? slOff + slMul * 0.6 : 0, csk = one ? slMul * 0.4 : 1, Lc = g.L * sc;
+      if (g.center === 'long') {
+        for (var j = 0; j < 6; j++) stamen(F, AX, around(fr, rot + (j + 0.5) * Math.PI / 3), Math.min(0.5, Lc * rnd(1.4, 1.9)), g.st, g.an, cs0, csk);   // 화면 위로 넘지 않게
+        stamen(F, AX, fr[0].clone(), Math.min(0.56, Lc * 2.1), g.st, g.an, cs0, csk);
+      } else if (g.center === 'short') shortStamens(F.clone().add(AX.clone().multiplyScalar(Lc * 0.1)), AX, fr, Math.round(25 + 65 * sc), Lc * 0.04, Lc * 0.2, Lc * 0.18, cs0, csk, g.an);
+      else if (g.center === 'disc') disc(F.clone().add(AX.clone().multiplyScalar(Lc * 0.05)), AX, fr, Lc * 0.25, g.centerCol, Math.round(200 + 800 * sc), cs0, csk);
+      else if (g.center === 'pod') pod(F, AX, fr, Lc * 0.22, cs0, csk);
+      else for (var k = 0; k < 5; k++) add(F.clone().add(AX.clone().multiplyScalar(0.004)), [0.95, 0.95, 0.85], 0.004, cs0 + csk * 0.2);
+      if (!one) endPart();
+    }
+
+    var builders = {
+      // ---- 꽃무릇: 줄기 6 + 꽃송이마다 (꽃잎 셋, 꽃잎 셋, 수술) ----
+      lily: function () {
+        var HEAD = stem(0.2, 0.019);
+        for (var f = 0; f < d.florets; f++) {
+          var az = f / d.florets * Math.PI * 2 + rnd(-0.25, 0.25), el = rnd(0.35, 0.85);
+          var dd = v(Math.cos(az) * Math.cos(el), Math.sin(el), Math.sin(az) * Math.cos(el)).normalize();
+          var F = HEAD.clone().add(dd.clone().multiplyScalar(rnd(0.1, 0.16)));
+          var fr = frame(dd), rot = rng() * Math.PI;
+          var rdir = function (j) { return around(fr, rot + j * Math.PI / 3 + rnd(-0.12, 0.12)); };
+          var po = function () { return { L: rnd(d.petalLen - 0.025, d.petalLen + 0.025), W: 0.042, shape: 'lily', th0: rnd(0.25, 0.45), curl: rnd(d.curl - 0.3, d.curl + 0.3), ruffle: 0.007, rf: 34, n: 1300, cmode: 'lily' }; };
+          beginPart();
+          for (var i = 0; i < 140; i++) { var s = rng(); add(HEAD.clone().lerp(F, s).add(v(gauss(), gauss(), gauss()).multiplyScalar(0.004)), [0.3, 0.55, 0.2], 0.006, s * 0.3); }
+          for (var j = 0; j < 3; j++) petal(F, dd, rdir(j * 2), po());
+          endPart();
+          beginPart();
+          for (var j = 0; j < 3; j++) petal(F, dd, rdir(j * 2 + 1), po());
+          endPart();
+          beginPart();
+          for (var j = 0; j < 6; j++) stamen(F, dd, rdir(j + 0.5), rnd(d.stamenLen - 0.05, d.stamenLen + 0.05));
+          stamen(F, dd, fr[0].clone(), d.stamenLen + 0.09);
+          endPart();
+        }
+      },
+      // ---- 모란: 줄기 6 + 잎 2 + 꽃잎 겹마다 2부분(바깥 겹부터) + 수술 ----
+      peony: function () {
+        var HEAD = stem(-0.02, 0.022);
+        leaf(0.42, rnd(-0.4, 0.4), 0.34, 0.09); leaf(0.62, Math.PI + rnd(-0.4, 0.4), 0.3, 0.08);
+        var AX = v(0, 1, 0.55).normalize(), fr = frame(AX), N = d.layers;
+        for (var li = 0; li < N; li++) {
+          var t = li / (N - 1), count = 6 + (li % 2), off = rng() * Math.PI * 2;
+          var F = HEAD.clone().add(AX.clone().multiplyScalar(0.03 + 0.06 * t));
+          for (var half = 0; half < 2; half++) {
+            beginPart();
+            for (var j = half; j < count; j += 2) {
+              petal(F, AX, around(fr, off + j / count * Math.PI * 2 + rnd(-0.15, 0.15)), {
+                L: (0.36 - 0.19 * t) * rnd(0.92, 1.08), W: 0.15 - 0.06 * t, shape: 'round',
+                th0: 1.4 - 1.15 * t + rnd(-0.08, 0.08), curl: 0.3 - 0.85 * t, cup: 0.55,
+                ruffle: d.ruffle, rf: 26, n: Math.round(1000 - 450 * t), cmode: 'grad', dim: 1 - 0.35 * t });   // 안쪽 겹은 그늘져 어둡게
+            }
+            endPart();
+          }
+        }
+        beginPart(); shortStamens(HEAD.clone().add(AX.clone().multiplyScalar(0.05)), AX, fr, 90, 0.012, 0.055, 0.05, 0, 1); endPart();
+      },
+      // ---- 연꽃: 줄기 6 + 큰 잎 2 + 꽃잎 한 장씩(바깥부터) + 연밥 ----
+      lotus: function () {
+        var HEAD = stem(0.0, 0.02);
+        // 잎: 따로 솟은 잎자루 끝에 둥글고 오목한 잎
+        var Cc = v(0.38, -0.58, -0.25), LA = v(-0.2, 1, 0.45).normalize(), lf = frame(LA), LR = 0.3, B0 = v(0.04, -1.05, 0);
+        for (var h = 0; h < 2; h++) {
+          beginPart();
+          if (h === 0) for (var i = 0; i < 700; i++) {
+            var s = rng(), q = B0.clone().lerp(Cc, s).add(v(-0.06 * Math.sin(s * Math.PI), 0, 0)).add(v(gauss(), gauss(), gauss()).multiplyScalar(0.006));
+            add(q, shade([0.25, 0.48, 0.18], 0.7 + 0.3 * rng()), 0.0065, s * 0.4);
+          }
+          for (var i = 0; i < 3200; i++) {
+            var ang = (h + rng()) * Math.PI, u = Math.sqrt(rng()), rr = LR * u;
+            var p = Cc.clone().add(around(lf, ang).multiplyScalar(rr)).add(LA.clone().multiplyScalar(0.09 * u * u + 0.01 * Math.sin(ang * 9) * u * u * u));
+            var vein = Math.abs(Math.sin(ang * 7)) < 0.06 || u < 0.06;
+            var col = vein ? [0.5, 0.68, 0.32] : mix([0.12, 0.34, 0.14], [0.36, 0.6, 0.26], rng() * 0.6 + u * 0.3);
+            add(p, shade(col, 0.55 + 0.45 * Math.abs(LA.dot(LIGHT))), 0.0068, (h === 0 ? 0.4 : 0) + u * (h === 0 ? 0.6 : 1));
+          }
+          endPart();
+        }
+        var AX = v(0, 1, 0.4).normalize(), fr = frame(AX);
+        var LAYERS = [{ n: d.outer, th0: 1.05, curl: -0.45, L: 0.34, W: 0.15 }, { n: 8, th0: 0.62, curl: -0.35, L: 0.32, W: 0.14 }, { n: 6, th0: 0.3, curl: -0.2, L: 0.27, W: 0.12 }];
+        LAYERS.forEach(function (ly, li) {
+          var off = rng() * Math.PI * 2 + li * 0.4;
+          for (var j = 0; j < ly.n; j++) {
+            beginPart();
+            petal(HEAD.clone().add(AX.clone().multiplyScalar(0.02 * li)), AX, around(fr, off + j / ly.n * Math.PI * 2 + rnd(-0.1, 0.1)), {
+              L: ly.L * rnd(0.94, 1.06), W: ly.W, shape: 'pointed', th0: ly.th0 + rnd(-0.08, 0.08), curl: ly.curl, cup: 0.9,
+              ruffle: 0.002, rf: 12, n: 1100, cmode: 'tip', dim: 1 - 0.15 * li });
+            endPart();
+          }
+        });
+        // 연밥: 위가 평평한 원뿔, 윗면에 씨 구멍
+        beginPart();
+        var T = HEAD.clone().add(AX.clone().multiplyScalar(0.07)), PR = 0.065, holes = [[0, 0]];
+        for (var k = 0; k < 6; k++) holes.push([Math.cos(k * Math.PI / 3) * 0.6, Math.sin(k * Math.PI / 3) * 0.6]);
+        for (var i = 0; i < 700; i++) {
+          var a = rng() * Math.PI * 2, u = Math.sqrt(rng()), x = Math.cos(a) * u, y = Math.sin(a) * u, hole = false;
+          for (var k = 0; k < holes.length; k++) if ((x - holes[k][0]) * (x - holes[k][0]) + (y - holes[k][1]) * (y - holes[k][1]) < 0.025) hole = true;
+          add(T.clone().add(around(fr, a).multiplyScalar(u * PR)), hole ? [0.4, 0.45, 0.12] : mix([0.82, 0.85, 0.35], [0.95, 0.95, 0.55], rng()), 0.005, 0.5 + 0.5 * u);
+        }
+        for (var i = 0; i < 500; i++) {
+          var a = rng() * Math.PI * 2, s = rng();
+          add(HEAD.clone().lerp(T, s).add(around(fr, a).multiplyScalar(0.03 + (PR - 0.03) * s)), mix([0.55, 0.65, 0.2], [0.8, 0.82, 0.35], s), 0.005, s * 0.5);
+        }
+        shortStamens(HEAD.clone().add(AX.clone().multiplyScalar(0.02)), AX, fr, 80, 0.05, 0.075, 0.055, 0.3, 0.7);
+        endPart();
+      },
+      // ---- 국화: 줄기 6 + 잎 2 + 꽃잎 한 바퀴씩(바깥부터) + 꽃심 ----
+      mum: function () {
+        var HEAD = stem(0.08, 0.016);
+        leaf(0.35, rnd(-0.5, 0.5), 0.26, 0.075); leaf(0.6, Math.PI + rnd(-0.5, 0.5), 0.22, 0.065);
+        var AX = v(0, 1, 0.6).normalize(), fr = frame(AX), R = d.rings, GA = Math.PI * (3 - Math.sqrt(5)), idx = 0;
+        for (var ri = 0; ri < R; ri++) {
+          var t = ri / (R - 1), count = Math.round(22 - 7 * t);
+          beginPart();
+          for (var j = 0; j < count; j++, idx++) {
+            petal(HEAD.clone().add(AX.clone().multiplyScalar(0.035 * t)), AX, around(fr, idx * GA), {
+              L: (0.30 - 0.2 * t) * rnd(0.9, 1.1), W: 0.03 - 0.008 * t, shape: 'strap',
+              th0: 1.45 - 1.25 * t + rnd(-0.06, 0.06), curl: 0.3 - 1.0 * t, cup: 0.35,
+              n: Math.round(230 - 90 * t), cmode: 'grad', size: 0.0048 });
+          }
+          endPart();
+        }
+        beginPart();
+        var Cn = HEAD.clone().add(AX.clone().multiplyScalar(0.03));
+        for (var i = 0; i < 900; i++) {
+          var a = rng() * Math.PI * 2, u = Math.sqrt(rng());
+          var p = Cn.clone().add(around(fr, a).multiplyScalar(u * 0.045)).add(AX.clone().multiplyScalar(0.025 * (1 - u * u)));
+          add(p, mix([0.75, 0.62, 0.12], [1, 0.85, 0.3], rng() * 0.7 + (1 - u) * 0.3), 0.0045, u);
+        }
+        endPart();
+      },
+      // ---- 수국: 줄기 6 + 잎 2 + 작은 꽃 한 묶음씩 ----
+      hydra: function () {
+        var HEAD = stem(-0.12, 0.022);
+        leaf(0.45, rnd(-0.4, 0.4), 0.32, 0.12); leaf(0.6, Math.PI + rnd(-0.4, 0.4), 0.3, 0.11);
+        var C0 = HEAD.clone().add(v(0, 0.2, 0.05)), RAD = 0.32, NF = 200, M = 260, fl = [];
+        // 피보나치 구면에 작은 꽃을 고르게 놓고, 줄기가 들어오는 맨 아래만 비운다
+        for (var i = 0; i < M && fl.length < NF; i++) {
+          var y = 1 - 2 * (i + 0.5) / M, rr = Math.sqrt(1 - y * y), a = i * Math.PI * (3 - Math.sqrt(5));
+          if (y < -0.7) continue;
+          var nr = v(Math.cos(a) * rr, y, Math.sin(a) * rr).add(v(gauss(), gauss(), gauss()).multiplyScalar(0.04)).normalize();
+          fl.push({ n: nr, p: C0.clone().add(nr.clone().multiplyScalar(RAD * rnd(0.93, 1.05))) });
+        }
+        // 묶음 중심을 서로 멀리 고른 뒤 가장 가까운 묶음에 넣는다. 아래 묶음부터 자란다
+        var G = d.groups, cen = [fl[Math.floor(rng() * fl.length)].p];
+        while (cen.length < G) {
+          var best = null, bd = -1;
+          fl.forEach(function (f) { var m = 1e9; cen.forEach(function (c) { m = Math.min(m, f.p.distanceTo(c)); }); if (m > bd) { bd = m; best = f.p; } });
+          cen.push(best);
+        }
+        cen.sort(function (a, b) { return a.y - b.y; });
+        var groups = cen.map(function () { return []; });
+        fl.forEach(function (f) { var bi = 0, bdd = 1e9; cen.forEach(function (c, ci) { var dd = f.p.distanceTo(c); if (dd < bdd) { bdd = dd; bi = ci; } }); f.dc = bdd; groups[bi].push(f); });
+        groups.forEach(function (g) {
+          if (!g.length) return;
+          var maxd = 1e-6; g.forEach(function (f) { maxd = Math.max(maxd, f.dc); });
+          beginPart();
+          g.forEach(function (f) {
+            var u = rng(), fp = { base: mix(pal.base, pal.hi, u * 0.6), hi: mix(pal.hi, [1, 1, 1], 0.25), dk: mix(pal.dk, pal.base, u * 0.5) };
+            var ffr = frame(f.n), rot = rng() * Math.PI, sl0 = 0.6 * f.dc / maxd;
+            for (var k = 0; k < 4; k++) petal(f.p, f.n, around(ffr, rot + k * Math.PI / 2), { L: rnd(0.04, 0.05), W: 0.032, shape: 'round', th0: 1.25, curl: -0.2, cup: 0.3, n: 55, cmode: 'grad', pal: fp, size: 0.0048, sl0: sl0, slk: 0.4 });
+            for (var k = 0; k < 5; k++) add(f.p.clone().add(f.n.clone().multiplyScalar(0.004)), [0.95, 0.95, 0.85], 0.004, sl0 + 0.1);
+          });
+          endPart();
+        });
+      },
+      // ---- 씨앗 꽃: 구조 다섯 가지 × 꽃잎·색·꽃술 유전자 ----
+      gen: function () {
+        var g = d, BUDGET = 60000, HEAD = stem(g.stemTop, g.stemR);
+        for (var i = 0; i < g.leaves; i++) leaf(rnd(0.22, g.form === 'spike' ? 0.4 : 0.7), (i % 2 ? Math.PI : 0) + rnd(-0.5, 0.5), g.leafL, g.leafW, g.leafPal);
+        if (g.form === 'single') {            // 한 송이: 겹마다 몇 부분씩, 바깥 겹부터
+          var AX = v(rnd(-0.15, 0.15), 1, rnd(0.35, 0.65)).normalize();
+          bloom(HEAD, AX, g, 1.35, clamp(Math.round(18 / g.layers), 1, g.perLayer), BUDGET / bloomMetric(g, 1.35));
+        } else if (g.form === 'umbel') {      // 우산꽃: 줄기 끝에서 사방으로 송이 (꽃무릇처럼)
+          var D = BUDGET / (g.blooms * bloomMetric(g, 0.7));
+          for (var f = 0; f < g.blooms; f++) {
+            var az = f / g.blooms * Math.PI * 2 + rnd(-0.25, 0.25), el = rnd(0.35, 0.9);
+            var dd = v(Math.cos(az) * Math.cos(el), Math.sin(el), Math.sin(az) * Math.cos(el)).normalize();
+            var F = HEAD.clone().add(dd.clone().multiplyScalar(rnd(0.08, 0.14)));
+            bloom(F, dd, g, 0.7, 'three', D, { pre: (function (F) { return function () {
+              for (var i = 0; i < 120; i++) { var s = rng(); add(HEAD.clone().lerp(F, s).add(v(gauss(), gauss(), gauss()).multiplyScalar(0.004)), [0.3, 0.55, 0.2], 0.006, s * 0.3); }
+            }; })(F) });
+          }
+        } else if (g.form === 'spike') {      // 꽃이삭: 줄기 위쪽에 작은 송이가 아래부터 차례로
+          var sc = rnd(0.3, 0.45), D = BUDGET / (g.blooms * bloomMetric(g, sc * 0.8)), GA = Math.PI * (3 - Math.sqrt(5));
+          for (var i = 0; i < g.blooms; i++) {
+            var t = i / (g.blooms - 1), s = 0.45 + 0.55 * t, o = v(Math.cos(i * GA), 0, Math.sin(i * GA));
+            var AXf = o.clone().multiplyScalar(0.75).add(UP.clone().multiplyScalar(0.5 + 0.4 * t)).add(v(0, 0, 0.25)).normalize();
+            beginPart(); bloom(stemAt(s).add(o.clone().multiplyScalar(0.015)), AXf, g, sc * (1 - 0.4 * t), 'one', D); endPart();
+          }
+        } else if (g.form === 'spray') {      // 꽃가지: 줄기 끝이 갈라져 가지마다 한 송이
+          var sc = rnd(0.45, 0.6), D = BUDGET / (g.blooms * bloomMetric(g, sc));
+          for (var b = 0; b < g.blooms; b++) {
+            var az = b / g.blooms * Math.PI * 2 + rnd(-0.3, 0.3), o = v(Math.cos(az), 0, Math.sin(az));
+            var tip = HEAD.clone().add(o.clone().multiplyScalar(rnd(0.18, 0.32))).add(UP.clone().multiplyScalar(rnd(0.15, 0.4)));
+            var ctrl = HEAD.clone().add(UP.clone().multiplyScalar(0.15));
+            beginPart();
+            for (var i = 0; i < 300; i++) {
+              var s = rng(), q = HEAD.clone().multiplyScalar((1 - s) * (1 - s)).add(ctrl.clone().multiplyScalar(2 * s * (1 - s))).add(tip.clone().multiplyScalar(s * s));
+              add(q.add(v(gauss(), gauss(), gauss()).multiplyScalar(0.005)), shade(mix([0.16, 0.38, 0.14], [0.46, 0.66, 0.26], rng() * 0.6), 0.6 + 0.4 * rng()), 0.0065, s);
+            }
+            endPart();
+            bloom(tip, o.clone().multiplyScalar(0.5).add(UP).add(v(0, 0, 0.4)).normalize(), g, sc, 1, D);
+          }
+        } else {                              // 공꽃: 작은 꽃 수백 개가 공 모양, 한 묶음씩
+          var C0 = HEAD.clone().add(v(0, 0.2, 0.05)), RAD = rnd(0.26, 0.36), NF = 200, M = 260, fl = [];
+          for (var i = 0; i < M && fl.length < NF; i++) {
+            var y = 1 - 2 * (i + 0.5) / M, rr = Math.sqrt(1 - y * y), a = i * Math.PI * (3 - Math.sqrt(5));
+            if (y < -0.7) continue;
+            var nr = v(Math.cos(a) * rr, y, Math.sin(a) * rr).add(v(gauss(), gauss(), gauss()).multiplyScalar(0.04)).normalize();
+            fl.push({ n: nr, p: C0.clone().add(nr.clone().multiplyScalar(RAD * rnd(0.93, 1.05))) });
+          }
+          var G = g.groups, cen = [fl[Math.floor(rng() * fl.length)].p];
+          while (cen.length < G) {
+            var best = null, bd = -1;
+            fl.forEach(function (f) { var m = 1e9; cen.forEach(function (c) { m = Math.min(m, f.p.distanceTo(c)); }); if (m > bd) { bd = m; best = f.p; } });
+            cen.push(best);
+          }
+          cen.sort(function (a, b) { return a.y - b.y; });
+          var groups = cen.map(function () { return []; });
+          fl.forEach(function (f) { var bi = 0, bdd = 1e9; cen.forEach(function (c, ci) { var dd = f.p.distanceTo(c); if (dd < bdd) { bdd = dd; bi = ci; } }); f.dc = bdd; groups[bi].push(f); });
+          var D = BUDGET / (fl.length * bloomMetric(g, 1));
+          groups.forEach(function (gr) {
+            if (!gr.length) return;
+            var maxd = 1e-6; gr.forEach(function (f) { maxd = Math.max(maxd, f.dc); });
+            beginPart();
+            gr.forEach(function (f) {
+              var u = rng(), gf = Object.assign({}, g, { pal: { base: mix(g.pal.base, g.pal.hi, u * 0.6), hi: mix(g.pal.hi, [1, 1, 1], 0.25), dk: mix(g.pal.dk, g.pal.base, u * 0.5) } });
+              bloom(f.p, f.n, gf, 1, 'one', D, { slOff: 0.6 * f.dc / maxd, slMul: 0.4 });
+            });
+            endPart();
+          });
+        }
+      }
+    };
+    (builders[d.type] || builders.lily)();
+    rng = Math.random;
+    return { P: P, C: C, S: S, parts: parts };
+  }
+  function liveDesign(type) {
+    if (!type || type === 'gen') return genGenome((Math.random() * 1e9) | 0, null);
+    return { type: type, seed: (Math.random() * 1e9) | 0, palette: TYPES[type].def, florets: 8, curl: 2.6, petalLen: 0.295, stamenLen: 0.55, layers: 6, ruffle: 0.01, outer: 8, rings: 12, groups: 22 };
+  }
+
+  // ================= 그리기 =================
+  var VS = [
+    'attribute vec3 color; attribute float aSize; attribute float aStart;',
+    'uniform float uTime; uniform float uScale; uniform float uGrow; uniform float uFlash;',
+    'uniform float uWave; uniform float uBloom; uniform float uY0; uniform float uY1;',
+    'varying vec3 vColor; varying float vA;',
+    'void main() {',
+    '  float p = clamp((uTime - aStart) / uGrow, 0.0, 1.0);',
+    '  float fl = (uTime >= aStart) ? exp(-(uTime - aStart) * 2.2) : 0.0;',
+    '  vec4 mv = modelViewMatrix * vec4(position, 1.0);',
+    // 다 핀 순간: 밑동에서 꽃 끝까지 빛 한 줄기가 훑고 올라간다
+    '  float wf = (uTime - uWave) / 1.8;',
+    '  float front = mix(uY0 - 0.15, uY1 + 0.15, wf);',
+    '  float wave = (wf > 0.0 && wf < 1.3) ? exp(-pow((position.y - front) / 0.1, 2.0)) : 0.0;',
+    // 다 핀 뒤: 점마다 조금씩 다른 박자로 숨 쉬듯 반짝인다
+    '  float tw = uBloom * 0.2 * sin(uTime * 1.6 + position.x * 23.0 + position.y * 17.0 + position.z * 11.0);',
+    '  vColor = color * (1.0 + 1.6 * fl + uFlash + 1.5 * wave + tw);',
+    '  vA = p;',
+    '  float fog = clamp(1.0 - (-mv.z - 3.2) * 0.35, 0.55, 1.0);',
+    '  vColor *= fog;',
+    '  gl_PointSize = aSize * uScale * p * (1.0 + 0.6 * fl + 0.8 * wave) / -mv.z;',
+    '  gl_Position = projectionMatrix * mv;',
+    '}'].join('\n');
+  var FS = [
+    'varying vec3 vColor; varying float vA; uniform float uAlpha;',
+    'void main() {',
+    '  vec2 c = gl_PointCoord - 0.5; float d = dot(c, c) * 4.0;',
+    '  if (d > 1.0 || vA <= 0.0) discard;',
+    '  gl_FragColor = vec4(vColor, uAlpha * (1.0 - d * d) * vA);',
+    '}'].join('\n');
+  function mat(alpha, blending, depthWrite, sizeMul) {
+    return new THREE.ShaderMaterial({
+      uniforms: { uTime: { value: 0 }, uScale: { value: 1 }, uGrow: { value: 0.35 }, uFlash: { value: 0 }, uAlpha: { value: alpha },
+                  uWave: { value: -99 }, uBloom: { value: 0 }, uY0: { value: -1 }, uY1: { value: 1 } },
+      vertexShader: VS.replace('aSize * uScale', 'aSize * ' + sizeMul.toFixed(2) + ' * uScale'), fragmentShader: FS,
+      transparent: true, depthWrite: depthWrite, depthTest: true, blending: blending
+    });
+  }
+  var core = mat(0.95, THREE.NormalBlending, true, 1.0);
+  var halo = mat(0.07, THREE.AdditiveBlending, false, 3.2);
+  var HALO_A = 0.07;
+  var scene = new THREE.Scene(), group = new THREE.Group();
+  var corePts = new THREE.Points(new THREE.BufferGeometry(), core);
+  var haloPts = new THREE.Points(corePts.geometry, halo); haloPts.renderOrder = 2;
+  group.add(corePts); group.add(haloPts); scene.add(group);
+  // 꽃가루: 다 피면 꽃머리에서 빛 알갱이가 터져 오르고(70%), 나머지는 계속 천천히 떠오른다(30%)
+  var POLLEN = 700;
+  var pollenGeo = new THREE.BufferGeometry();
+  ['position', 'aVel', 'color'].forEach(function (k) { pollenGeo.setAttribute(k, new THREE.BufferAttribute(new Float32Array(POLLEN * 3), 3)); });
+  ['aSeed', 'aKind'].forEach(function (k) { pollenGeo.setAttribute(k, new THREE.BufferAttribute(new Float32Array(POLLEN), 1)); });
+  var pollenMat = new THREE.ShaderMaterial({
+    uniforms: { uTime: { value: 0 }, uT0: { value: 1e9 }, uScale: { value: 1 } },
+    vertexShader: [
+      'attribute vec3 aVel; attribute vec3 color; attribute float aSeed; attribute float aKind;',
+      'uniform float uTime; uniform float uT0; uniform float uScale;',
+      'varying vec3 vC; varying float vAl;',
+      'void main() {',
+      '  float life = aKind > 0.5 ? 5.0 + aSeed * 4.0 : 2.6 + aSeed * 2.2;',
+      '  float age = uTime - uT0 - (aKind > 0.5 ? 1.2 + aSeed * life : aSeed * 0.5);',
+      '  if (aKind > 0.5 && age > 0.0) age = mod(age, life);',
+      '  float k = age / life;',
+      '  vAl = (age > 0.0 && k < 1.0) ? smoothstep(0.0, 0.1, k) * (1.0 - k) * (1.0 - k) : 0.0;',
+      '  vec3 p = position + aVel * age * (aKind > 0.5 ? 1.0 : exp(-age * 0.6) * 1.6)',
+      '         + vec3(sin(age * 1.3 + aSeed * 30.0), 0.0, cos(age * 1.1 + aSeed * 20.0)) * 0.03 * age + vec3(0.0, 0.025 * age * age, 0.0);',
+      '  vec4 mv = modelViewMatrix * vec4(p, 1.0);',
+      '  vC = color;',
+      '  gl_PointSize = vAl > 0.0 ? (0.007 + 0.009 * fract(aSeed * 7.0)) * uScale / -mv.z : 0.0;',
+      '  gl_Position = projectionMatrix * mv;',
+      '}'].join('\n'),
+    fragmentShader: [
+      'varying vec3 vC; varying float vAl;',
+      'void main() {',
+      '  vec2 c = gl_PointCoord - 0.5; float d = dot(c, c) * 4.0;',
+      '  if (d > 1.0 || vAl <= 0.0) discard;',
+      '  gl_FragColor = vec4(vC, vAl * pow(1.0 - d, 1.5));',
+      '}'].join('\n'),
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending
+  });
+  var pollen = new THREE.Points(pollenGeo, pollenMat); pollen.frustumCulled = false; pollen.renderOrder = 3; group.add(pollen);
+  var cam = new THREE.PerspectiveCamera(34, 1, 0.1, 50);
+  var renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+  renderer.setClearColor(0x050406);
+  document.body.insertBefore(renderer.domElement, document.body.firstChild);
+  function resize() {
+    renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1));
+    renderer.setSize(innerWidth, innerHeight);
+    var bufH = renderer.domElement.height;
+    [core, halo, pollenMat].forEach(function (m) { m.uniforms.uScale.value = bufH / (2 * Math.tan(cam.fov * Math.PI / 360)); });
+    cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix();
+  }
+  addEventListener('resize', resize); resize();
+
+  // ================= 엔진: note(세기) 하나로 자란다 =================
+  var design = null, parts = [], startAttr = null, notes = 0, flashT = -9, flashAmp = 0.6, pulse = 0;
+  var finaleAt = 0, bloomTarget = 0, bloomLevel = 0, yRange = [-1, 1];
+  var clock0 = performance.now();
+  function now() { return (performance.now() - clock0) / 1000; }
+  function build(d) {
+    var fl = makeFlower(d);
+    var geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(fl.P, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(fl.C, 3));
+    geo.setAttribute('aSize', new THREE.Float32BufferAttribute(fl.S, 1));
+    var st = new Float32Array(fl.P.length / 3); st.fill(1e9);
+    startAttr = new THREE.BufferAttribute(st, 1); startAttr.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('aStart', startAttr);
+    var old = corePts.geometry;
+    corePts.geometry = geo; haloPts.geometry = geo; old.dispose();
+    design = d; parts = fl.parts; notes = 0; flashT = -9; pulse = 0;
+    var y0 = 1e9, y1 = -1e9; for (var i = 1; i < fl.P.length; i += 3) { if (fl.P[i] < y0) y0 = fl.P[i]; if (fl.P[i] > y1) y1 = fl.P[i]; }
+    yRange = [y0, y1]; finaleAt = 0; bloomTarget = 0;
+    [core, halo].forEach(function (m) { m.uniforms.uWave.value = -99; m.uniforms.uY0.value = y0; m.uniforms.uY1.value = y1; });
+    pollenMat.uniforms.uT0.value = 1e9;
+    if (typeof onFlowerReset === 'function') onFlowerReset();
+  }
+  // 다 핀 순간: 빛 물결 + 꽃가루 + (직접 연주면) 마무리 화음
+  function finale(t) {
+    finaleAt = 0; bloomTarget = 1;
+    [core, halo].forEach(function (m) { m.uniforms.uWave.value = t; });
+    var P = corePts.geometry.attributes.position.array, C = corePts.geometry.attributes.color.array, n = P.length / 3;
+    var pa = pollenGeo.attributes, yCut = yRange[0] + 0.55 * (yRange[1] - yRange[0]);
+    var cx = 0, cy = 0, cz = 0, m = 0;
+    for (var i = 0; i < n; i += 7) if (P[i * 3 + 1] > yCut) { cx += P[i * 3]; cy += P[i * 3 + 1]; cz += P[i * 3 + 2]; m++; }
+    if (m) { cx /= m; cy /= m; cz /= m; }
+    for (var j = 0; j < POLLEN; j++) {
+      var i, tries = 0;
+      do { i = Math.floor(Math.random() * n); } while (P[i * 3 + 1] < yCut && ++tries < 40);
+      var x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2], kind = j < POLLEN * 0.7 ? 0 : 1;
+      var dx = x - cx, dy = y - cy + 0.05, dz = z - cz, dl = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1, sp = kind ? 0.02 : 0.08 + Math.random() * 0.12;
+      pa.position.array.set([x, y, z], j * 3);
+      pa.aVel.array.set([dx / dl * sp, dy / dl * sp + (kind ? 0.05 + Math.random() * 0.04 : 0.06), dz / dl * sp], j * 3);
+      var w = 0.45 + Math.random() * 0.35;   // 꽃의 빛깔에 흰빛을 섞는다
+      pa.color.array.set([C[i * 3] * (1 - w) + w, C[i * 3 + 1] * (1 - w) + w * 0.92, C[i * 3 + 2] * (1 - w) + w * 0.78], j * 3);
+      pa.aSeed.array[j] = Math.random(); pa.aKind.array[j] = kind;
+    }
+    for (var k in pa) pa[k].needsUpdate = true;
+    pollenMat.uniforms.uT0.value = t;
+    flashT = t + 0.15; flashAmp = 0.5;
+    if (typeof onBloomed === 'function') onBloomed();
+  }
+  function note(vel) {
+    vel = vel == null ? 0.8 : vel;
+    var t = now();
+    if (notes < parts.length) {
+      var pt = parts[notes], arr = startAttr.array;
+      var spread = 0.45 + 0.25 * (1 - vel);          // 센 음은 더 빨리 뻗는다
+      for (var i = pt.from; i < pt.to; i++) arr[i] = t + pt.sl[i - pt.from] * spread + Math.random() * 0.06;
+      startAttr.needsUpdate = true;
+      pulse = Math.max(pulse, 0.15 * vel);
+      if (notes === parts.length - 1) finaleAt = t + spread + 0.45;   // 마지막 부분이 다 자라면 피어남
+    } else { flashT = t; flashAmp = 0.35 + 0.45 * vel; }
+    notes++;
+  }
+
+  // ================= 소리: 악기 5종 ==================
+  // 모든 악기는 한 목소리(voice) → 좌우 자리 → 마스터 → 부드러운 압축으로 나간다.
+  // 잔향은 앞쪽 짧은 반사 + 점점 어두워지며 사라지는 꼬리로, 작은 방 대신 밤의 빈 홀처럼 울린다
+  var actx = null, master = null;
+  function impulse(a, sec) {
+    var sr = a.sampleRate, len = Math.floor(sr * sec), b = a.createBuffer(2, len, sr);
+    for (var c = 0; c < 2; c++) {
+      var ch = b.getChannelData(c), lp = 0;
+      for (var i = 0; i < len; i++) {
+        var k = i / len, al = 0.85 - 0.75 * k;                  // 꼬리로 갈수록 높은 소리가 먼저 사라진다
+        lp += al * ((Math.random() * 2 - 1) - lp);
+        ch[i] = lp * Math.exp(-6.9 * k) * Math.min(1, i / (sr * 0.012));
+      }
+      [0.011, 0.019, 0.027, 0.041, 0.053].forEach(function (d, j) { var at = Math.floor((d + c * 0.003) * sr); if (at < len) ch[at] += (0.5 - j * 0.07) * (j % 2 ? -1 : 1); });
+    }
+    return b;
+  }
+  function audio() {
+    if (!actx) {
+      actx = new (window.AudioContext || window.webkitAudioContext)();
+      var comp = actx.createDynamicsCompressor();
+      comp.threshold.value = -16; comp.knee.value = 12; comp.ratio.value = 3; comp.attack.value = 0.004; comp.release.value = 0.3;
+      comp.connect(actx.destination);
+      master = actx.createGain(); master.gain.value = 0.75;
+      var hp = actx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 45;
+      master.connect(hp); hp.connect(comp);
+      var pre = actx.createDelay(0.1), rv = actx.createConvolver(), damp = actx.createBiquadFilter(), wet = actx.createGain();
+      pre.delayTime.value = 0.022; rv.buffer = impulse(actx, 3.2);
+      damp.type = 'lowpass'; damp.frequency.value = 5200; wet.gain.value = 0.34;
+      hp.connect(pre); pre.connect(rv); rv.connect(damp); damp.connect(wet); wet.connect(comp);
+    }
+    if (actx.state === 'suspended' && !(song && song.paused)) actx.resume();
+    return actx;
+  }
+  function voice(a, f) {   // 낮은 음은 가운데, 높은 음일수록 좌우로 조금씩 퍼진다
+    var g = a.createGain();
+    if (a.createStereoPanner) { var p = a.createStereoPanner(); p.pan.value = clamp((Math.log2(f / 262) * 0.18) + (Math.random() - 0.5) * 0.25, -0.6, 0.6); g.connect(p); p.connect(master); }
+    else g.connect(master);
+    return g;
+  }
+  function T(a) { return a.currentTime + 0.006; }
+  // 사인파 하나: att 동안 올라가 dec 동안 사라진다. bend가 있으면 그만큼 높게 시작해 제 음으로 내려앉는다
+  function tone(a, out, f, amp, att, dec, bend) {
+    var t0 = T(a), o = a.createOscillator(), g = a.createGain();
+    o.frequency.setValueAtTime(f * (1 + (bend || 0)), t0); if (bend) o.frequency.exponentialRampToValueAtTime(f, t0 + 0.04);
+    g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(amp, t0 + att); g.gain.exponentialRampToValueAtTime(0.0001, t0 + att + dec);
+    o.connect(g); g.connect(out); o.start(t0); o.stop(t0 + att + dec + 0.05);
+  }
+  // 짧은 잡음 한 점: 손끝·말렛·빗살이 닿는 순간
+  function tick(a, out, amp, sec, type, freq, q) {
+    var len = Math.max(1, Math.floor(a.sampleRate * sec)), b = a.createBuffer(1, len, a.sampleRate), ch = b.getChannelData(0);
+    for (var i = 0; i < len; i++) ch[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3);
+    var s = a.createBufferSource(), fl = a.createBiquadFilter(), g = a.createGain();
+    fl.type = type; fl.frequency.value = freq; fl.Q.value = q || 0.7; g.gain.value = amp;
+    s.buffer = b; s.connect(fl); fl.connect(g); g.connect(out); s.start(T(a));
+  }
+  // 뜯는 줄 (Karplus-Strong). 뜯는 자리(pick), 손끝의 밝기(bright), 줄이 오래 우는 정도(keep)를 고른다.
+  // 정수 길이로 생긴 음 틀어짐은 재생 속도로 바로잡고, 그 재생 속도로 농현(떨림)도 준다
+  function ks(a, out, f, vel, o) {
+    var sr = a.sampleRate, N = Math.max(4, Math.floor(sr / f)), len = Math.floor(sr * o.sec);
+    var buf = a.createBuffer(1, len, sr), ch = buf.getChannelData(0), ring = new Float32Array(N), tmp = new Float32Array(N);
+    var lp = 0, al = clamp((0.12 + o.bright * (0.45 + 0.55 * vel)) * Math.sqrt(Math.min(1, 330 / f)), 0.05, 0.98), k;   // 높은 줄은 손끝 잡음이 기본음을 덮지 않게 더 부드럽게
+    for (k = 0; k < N * 2; k++) { lp += al * ((Math.random() * 2 - 1) - lp); tmp[k % N] = lp; }
+    var P = Math.max(1, Math.round(N * o.pick)), mean = 0, peak = 1e-6;
+    for (k = 0; k < N; k++) { ring[k] = tmp[k] - tmp[(k + P) % N]; mean += ring[k] / N; }
+    for (k = 0; k < N; k++) { ring[k] -= mean; peak = Math.max(peak, Math.abs(ring[k])); }
+    var keep = Math.pow(o.keep, 440 / f) * 0.5;   // 높은 줄일수록 한 바퀴가 짧으니 바퀴당 손실을 맞춘다
+    var fade = Math.floor(sr * 0.4), idx = 0;
+    for (k = 0; k < len; k++) {
+      var nx = (idx + 1) % N, v = ring[idx]; ring[idx] = keep * (v + ring[nx]);
+      ch[k] = v / peak * 0.42 * vel * (k > len - fade ? (len - k) / fade : 1); idx = nx;   // 끝을 부드럽게 접는다
+    }
+    var src = a.createBufferSource(), t0 = T(a); src.buffer = buf;
+    src.playbackRate.value = (sr / f) / N;
+    if (o.vib) {
+      var lfo = a.createOscillator(), lg = a.createGain(); lfo.frequency.value = o.vib[1];
+      lg.gain.setValueAtTime(0, t0); lg.gain.setValueAtTime(0, t0 + o.vib[2]); lg.gain.linearRampToValueAtTime(o.vib[0] * src.playbackRate.value, t0 + o.vib[2] + 0.35);
+      lfo.connect(lg); lg.connect(src.playbackRate); lfo.start(t0); lfo.stop(t0 + o.sec);
+    }
+    src.connect(out); src.start(t0);
+  }
+  function bodyEQ(a, out, peaks, lpHz) {   // 울림통: 몇 군데를 살짝 북돋우고 너무 날카로운 위쪽은 깎는다
+    var node = out;
+    if (lpHz) { var l = a.createBiquadFilter(); l.type = 'lowpass'; l.frequency.value = lpHz; l.Q.value = 0.5; l.connect(node); node = l; }
+    peaks.forEach(function (pk) { var b = a.createBiquadFilter(); b.type = 'peaking'; b.frequency.value = pk[0]; b.gain.value = pk[1]; b.Q.value = pk[2] || 1.2; b.connect(node); node = b; });
+    return node;
+  }
+
+  var INST = {
+    // 가야금: 명주실의 따뜻한 뜯음, 오동나무 울림통, 소리가 자리 잡으면 은은한 농현
+    gayageum: { name: '가야금', scale: [0, 2, 5, 7, 9], base: 196, doC: 261.63, play: function (a, f, v) {
+      var out = bodyEQ(a, voice(a, f), [[240, 4, 1.4], [1100, 2, 1.5]], 4200);
+      ks(a, out, f, v, { sec: 2.8, bright: 0.55, pick: 0.14, keep: 0.9985, vib: [0.006, 5.2, 0.32] });
+      tick(a, out, 0.05 * v, 0.006, 'bandpass', 2600, 1.2);
+    } },
+    // 하프: 손가락 안쪽으로 줄 가운데를 튕겨 둥글고 길게 운다
+    harp: { name: '하프', scale: [0, 2, 4, 7, 9], base: 262, doC: 261.63, play: function (a, f, v) {
+      var out = bodyEQ(a, voice(a, f), [[190, 3, 1], [2600, -3, 1]], 5200);
+      ks(a, out, f, v * 0.9, { sec: 4.5, bright: 0.35, pick: 0.42, keep: 0.9993 });
+      ks(a, out, f * 1.0018, v * 0.25, { sec: 3.0, bright: 0.25, pick: 0.3, keep: 0.998 });   // 옆 줄이 함께 울림
+    } },
+    // 칼림바: 쇠 혀가 튕겨 내는 맑은 기본음, 비정수 배음 하나, 엄지가 닿는 작은 소리
+    kalimba: { name: '칼림바', scale: [0, 2, 4, 7, 9], base: 330, doC: 261.63, play: function (a, f, v) {
+      var out = bodyEQ(a, voice(a, f), [[420, 3, 1.5]], 7000);
+      tone(a, out, f, 0.42 * v, 0.003, 1.1 + 0.8 * v, 0.004);
+      tone(a, out, f * 5.93, 0.07 * v, 0.001, 0.16);
+      tone(a, out, f * 13.1, 0.02 * v, 0.0008, 0.035);
+      tick(a, out, 0.06 * v, 0.008, 'bandpass', 1800, 1.5);
+    } },
+    // 핸드팬: 손바닥으로 치는 부드러운 시작, 기본음·옥타브·5도가 따로 숨 쉬며 맥놀이, 쿠르드 음계
+    handpan: { name: '핸드팬', notes: [0, 7, 8, 10, 12, 14, 15, 17, 19, 20, 22, 24, 26, 27, 29], base: 146.83, doC: 261.63, play: function (a, f, v) {
+      var vo = voice(a, f), lp = a.createBiquadFilter(), t0 = T(a);
+      lp.type = 'lowpass'; lp.Q.value = 0.6; lp.connect(vo);
+      lp.frequency.setValueAtTime(1800 + 3200 * v, t0); lp.frequency.exponentialRampToValueAtTime(700 + 500 * v, t0 + 1.4);   // 치는 순간 밝았다가 둥글게
+      tone(a, lp, f, 0.3 * v, 0.006, 4.2);
+      tone(a, lp, f * 1.0021, 0.07 * v, 0.006, 3.6);              // 맥놀이
+      tone(a, lp, f * 2.004, 0.13 * v, 0.004, 2.4);
+      tone(a, lp, f * 2.997, 0.06 * v, 0.004, 1.5);
+      tone(a, lp, f * 4.01, 0.015 * v, 0.003, 0.7);
+      tick(a, vo, 0.16 * v, 0.03, 'lowpass', 520);                  // 손바닥이 닿는 둥 소리
+    } },
+    // 오르골: 빗살이 핀에 걸려 튕기는 작은 딸깍, 반짝이는 기본음과 살짝 어긋난 짝이 만드는 일렁임
+    musicbox: { name: '오르골', scale: [0, 2, 4, 7, 9], base: 523, doC: 523.25, play: function (a, f, v) {
+      var out = bodyEQ(a, voice(a, f), [[900, 2, 1]], 9000);
+      tone(a, out, f, 0.26 * v, 0.0015, 2.2);
+      tone(a, out, f * 1.0016, 0.08 * v, 0.0015, 1.9);
+      tone(a, out, f * 2.004, 0.06 * v, 0.001, 0.7);
+      tone(a, out, f * 5.4, 0.035 * v, 0.0008, 0.14);
+      tick(a, out, 0.05 * v, 0.004, 'highpass', 4500);
+    } }
+  };
+  function pluck(i, vel) {
+    try {
+      var a = audio(), ins = currentInst(), semi;
+      if (ins.notes) semi = ins.notes[i % ins.notes.length];
+      else semi = ins.scale[i % 5] + 12 * (Math.floor(i / 5) % 3);
+      ins.play(a, ins.base * Math.pow(2, semi / 12), vel || 0.8);
+    } catch (e) {}
+  }
+  // 도레미: deg 0 = 도, 7 = 높은 도, 8·9 = 높은 레·미
+  var MAJOR = [0, 2, 4, 5, 7, 9, 11, 12, 14, 16];
+  function playDegree(deg, vel) {
+    try { var a = audio(), ins = currentInst(); ins.play(a, ins.doC * Math.pow(2, MAJOR[deg] / 12), vel || 0.8); } catch (e) {}
+  }
+
+  // ================= 노래 분석 =================
+  function makeFFT(n) {
+    var bits = Math.round(Math.log2(n)), rev = new Uint32Array(n), cs = new Float32Array(n / 2), sn = new Float32Array(n / 2);
+    for (var i = 0; i < n; i++) { var r = 0; for (var b = 0; b < bits; b++) r = (r << 1) | ((i >> b) & 1); rev[i] = r; }
+    for (var i = 0; i < n / 2; i++) { cs[i] = Math.cos(2 * Math.PI * i / n); sn[i] = Math.sin(2 * Math.PI * i / n); }
+    return function (re, im) {
+      for (var i = 0; i < n; i++) { var j = rev[i]; if (j > i) { var t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; } }
+      for (var size = 2; size <= n; size *= 2) {
+        var half = size / 2, step = n / size;
+        for (var i = 0; i < n; i += size) for (var j = i, k = 0; j < i + half; j++, k += step) {
+          var l = j + half, tre = re[l] * cs[k] + im[l] * sn[k], tim = -re[l] * sn[k] + im[l] * cs[k];
+          re[l] = re[j] - tre; im[l] = im[j] - tim; re[j] += tre; im[j] += tim;
+        }
+      }
+    };
+  }
+  function tick() { return new Promise(function (r) { setTimeout(r, 0); }); }
+
+  async function analyze(buf, onProgress) {
+    var ds = buf.sampleRate > 30000 ? 2 : 1, sr = buf.sampleRate / ds, L = Math.floor(buf.length / ds), nch = buf.numberOfChannels;
+    var x = new Float32Array(L), chs = [];
+    for (var c = 0; c < nch; c++) chs.push(buf.getChannelData(c));
+    for (var i = 0; i < L; i++) { var s = 0; for (var c = 0; c < nch; c++) for (var k = 0; k < ds; k++) s += chs[c][i * ds + k]; x[i] = s / (nch * ds); }
+    var N = 1024, H = 512, nb = N / 2, frames = Math.max(1, Math.floor((L - N) / H)), fft = makeFFT(N);
+    var win = new Float32Array(N); for (var i = 0; i < N; i++) win[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / N);
+    var re = new Float32Array(N), im = new Float32Array(N), prev = new Float32Array(nb);
+    var flux = new Float32Array(frames), rms = new Float32Array(frames), cen = new Float32Array(frames);
+    for (var f = 0; f < frames; f++) {
+      var o = f * H, e = 0;
+      for (var i = 0; i < N; i++) { var xv = x[o + i]; e += xv * xv; re[i] = xv * win[i]; im[i] = 0; }
+      fft(re, im);
+      var fl = 0, ms = 0, mk = 0;
+      for (var k = 1; k < nb; k++) {
+        var mag = Math.sqrt(re[k] * re[k] + im[k] * im[k]), lm = Math.log(1 + mag);
+        var dlt = lm - prev[k]; if (dlt > 0) fl += dlt; prev[k] = lm;
+        ms += mag; mk += k * mag;
+      }
+      flux[f] = fl; rms[f] = Math.sqrt(e / N); cen[f] = ms > 0 ? mk / ms * sr / N : 0;
+      if (f % 600 === 0) { onProgress(f / frames); await tick(); }
+    }
+    var fps = sr / H, dur = buf.duration;
+
+    var rmax = 1e-9; for (var f = 0; f < frames; f++) rmax = Math.max(rmax, rms[f]);
+    for (var f = 0; f < frames; f++) rms[f] /= rmax;
+
+    // 온셋: 주변 평균보다 확 튀는 꼭짓점
+    var pre = new Float64Array(frames + 1); for (var f = 0; f < frames; f++) pre[f + 1] = pre[f] + flux[f];
+    var fmax = 0; for (var f = 0; f < frames; f++) fmax = Math.max(fmax, flux[f]);
+    var W = 10, P = 3, onsets = [], last = -99;
+    for (var f = 1; f < frames - 1; f++) {
+      var a = Math.max(0, f - W), b = Math.min(frames, f + W + 1), lm = (pre[b] - pre[a]) / (b - a);
+      if (flux[f] < lm * 1.35 + 0.03 * fmax || f - last < 5) continue;
+      var isPeak = true; for (var k = Math.max(0, f - P); k <= Math.min(frames - 1, f + P); k++) if (flux[k] > flux[f]) { isPeak = false; break; }
+      if (!isPeak) continue;
+      onsets.push({ t: f / fps, s: flux[f] - lm }); last = f;
+    }
+    var smax = 1e-9; onsets.forEach(function (o) { smax = Math.max(smax, o.s); });
+    onsets.forEach(function (o) { o.s = clamp(o.s / smax, 0, 1); });
+
+    // 템포: 변화량의 자기상관, 60~180 BPM 사이에서 가장 잘 맞는 간격
+    var mean = pre[frames] / frames, best = 0, bestLag = Math.round(fps * 0.5);
+    for (var lag = Math.round(fps * 60 / 180); lag <= Math.round(fps * 60 / 60); lag++) {
+      var acc = 0; for (var f = 0; f + lag < frames; f++) acc += (flux[f] - mean) * (flux[f + lag] - mean);
+      var bpm0 = 60 * fps / lag; acc *= Math.exp(-Math.pow(Math.log2(bpm0 / 115), 2) * 0.8);
+      if (acc > best) { best = acc; bestLag = lag; }
+    }
+    var bpm = 60 * fps / bestLag;
+
+    var cw = 0, ww = 0, rs = 0, rs2 = 0, rn = 0;
+    for (var f = 0; f < frames; f++) { cw += cen[f] * rms[f]; ww += rms[f]; if (rms[f] > 0.05) { rs += rms[f]; rs2 += rms[f] * rms[f]; rn++; } }
+    var centroid = ww > 0 ? cw / ww : 2000, rmean = rn ? rs / rn : 0, dyn = rn ? Math.sqrt(Math.max(0, rs2 / rn - rmean * rmean)) / (rmean || 1) : 0;
+    onProgress(1);
+    return { dur: dur, fps: fps, rms: rms, onsets: onsets, bpm: bpm, centroid: centroid, dyn: dyn, rate: onsets.length / Math.max(1, dur) };
+  }
+
+  // 분석값 → 꽃 설계. forced가 있으면 그 꽃으로
+  function designFrom(a, forced) {
+    var bright = clamp((a.centroid - 900) / 2800, 0, 0.999);
+    var fast = clamp((a.bpm - 70) / 90, 0, 1), dens = clamp((a.rate - 1) / 4, 0, 1);
+    var seed0 = (Math.round(a.dur * 10) * 73856093) ^ (Math.round(a.bpm) * 19349663) ^ (Math.round(a.centroid) * 83492791) ^ (a.onsets.length * 2654435761);
+    // 씨앗 꽃: 노래가 씨앗이 되고, 분석값이 꽃 구조·색이 기우는 쪽을 정한다
+    if (!forced || forced === 'gen') return genGenome(seed0 | 0, { fast: fast, bright: bright, dens: dens, dyn: clamp(a.dyn / 0.8, 0, 1) });
+    var type = forced && forced !== 'auto' ? forced
+      : dens > 0.65 && bright > 0.4 ? 'hydra'     // 잘고 밝은 음이 많으면 작은 꽃이 우수수
+      : fast < 0.2 ? 'lotus'                      // 아주 느리면 고요하게 피는 연꽃
+      : fast < 0.45 ? 'peony'                     // 느긋하면 겹겹이 열리는 모란
+      : bright > 0.55 ? 'mum'                     // 빠르고 맑으면 국화
+      : 'lily';                                   // 빠르고 힘 있으면 꽃무릇
+    var T = TYPES[type];
+    var seed = (Math.round(a.dur * 10) * 73856093) ^ (Math.round(a.bpm) * 19349663) ^ (Math.round(a.centroid) * 83492791) ^ (a.onsets.length * 2654435761);
+    return {
+      type: type, seed: seed | 0,
+      palette: T.pals[Math.floor(bright * T.pals.length)],
+      florets: Math.round(5 + 4 * (0.6 * fast + 0.4 * dens)),         // 꽃무릇 5~9송이
+      curl: 2.1 + 0.8 * fast,
+      petalLen: 0.33 - 0.06 * fast,
+      stamenLen: 0.45 + 0.22 * clamp(a.dyn / 0.8, 0, 1),
+      layers: Math.round(5 + 2 * dens),                                // 모란 5~7겹
+      ruffle: 0.006 + 0.01 * clamp(a.dyn, 0, 1),                       // 셈여림이 클수록 모란 꽃잎이 주름짐
+      outer: Math.round(6 + 4 * dens),                                 // 연꽃 바깥 꽃잎 6~10장
+      rings: Math.round(10 + 4 * fast),                                // 국화 10~14바퀴
+      groups: Math.round(18 + 8 * dens)                                // 수국 18~26묶음
+    };
+  }
+  // 자랄 시점 고르기: 노래를 (부분 수 + 1) 칸으로 나누고 칸마다 가장 센 온셋 하나. 마지막 칸은 다 핀 뒤 반짝임
+  function schedule(a, nParts) {
+    var on = a.onsets, ev = [];
+    if (!on.length) on = [{ t: 0.5, s: 0.5 }];
+    var t0 = on[0].t, t1 = Math.max(t0 + 1, Math.min(a.dur - 0.5, on[on.length - 1].t + 0.01)), slots = nParts + 1, used = {};
+    for (var k = 0; k < slots; k++) {
+      var lo = t0 + (t1 - t0) * k / slots, hi = t0 + (t1 - t0) * (k + 1) / slots, pick = -1;
+      for (var i = 0; i < on.length; i++) if (on[i].t >= lo && on[i].t < hi && (pick < 0 || on[i].s > on[pick].s)) pick = i;
+      if (pick >= 0) { used[pick] = 1; ev.push({ t: on[pick].t, s: on[pick].s, grow: true }); }
+      else ev.push({ t: (lo + hi) / 2, s: 0.4, grow: true });
+    }
+    for (var i = 0; i < on.length; i++) if (!used[i]) ev.push({ t: on[i].t, s: on[i].s, grow: false });
+    ev.sort(function (p, q) { return p.t - q.t; });
+    return ev;
+  }
+
+  // ================= 화면 글자와 조작 줄 =================
+  var body = document.body;
+  function escapeHtml(s) { return s.replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function fmtTime(s) { s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + ':' + ('0' + s % 60).slice(-2); }
+  // 지금 핀 꽃의 빛깔을 조작 줄·진행 막대·꽃 이름에 옮긴다
+  function setBloom(d) {
+    var pl = d.type === 'gen' ? d.pal : PALETTES[d.palette] || PALETTES['진홍'];
+    var c = mix(pl.hi, pl.base, 0.35), ink = mix(pl.hi, [1, 1, 1], 0.5);
+    var to255 = function (x) { return Math.round(clamp(x, 0, 1) * 255); };
+    document.documentElement.style.setProperty('--bloom', c.map(to255).join(', '));
+    document.documentElement.style.setProperty('--bloom-ink', 'rgb(' + ink.map(to255).join(', ') + ')');
+  }
+  // ================= 한국어 / English =================
+  var STR = {
+    ko: {
+      title: 'Petalnote · 소리로 피는 꽃', desc: '노래를 부르거나 연주하면, 작은 점 수만 개가 모여 꽃 한 송이로 피어납니다.',
+      hint: '아무 키나 누르거나 화면을 눌러, 꽃을 피워 보세요<small>숫자 1–8은 도 레 미 파 솔 라 시 도</small>',
+      dock: 'Petalnote 조작', inst: '악기', i_handpan: '핸드팬', i_gayageum: '가야금', i_harp: '하프', i_kalimba: '칼림바', i_musicbox: '오르골',
+      midiTitle: 'MIDI 건반 연결', song: '노래 올리기', mic: '마이크로 듣기', 'new': '새 꽃', save: '이미지로 저장', restart: '처음부터',
+      pause: '멈춤', resume: '이어서', song2: '다른 노래', live: '직접 연주', listening: '듣는 중', micStop: '그만 듣기', drop: '여기에 노래를 놓으세요',
+      bloomed: '활짝 피었어요<small>저장하거나, 새 꽃을 피워 보세요</small>',
+      reading: '노래를 읽는 중', analyzing: '노래를 듣는 중 ',
+      badFile: '이 파일은 노래로 열 수 없어요<small>mp3, wav, m4a 같은 오디오 파일을 올려 주세요</small>',
+      noMidi: '이 브라우저는 MIDI를 쓸 수 없어요<small>크롬이나 엣지에서 열어 주세요</small>',
+      midiN: function (n) { return 'MIDI ' + n + '대'; }, midiNone: 'MIDI 없음', midiBlocked: 'MIDI 막힘',
+      micInsecure: '이 주소에서는 마이크를 쓸 수 없어요<small>https 주소에서 열어 주세요</small>',
+      micOpening: '마이크를 여는 중<small>브라우저가 물으면 허용을 눌러 주세요</small>',
+      micDenied: '마이크 사용이 허용되지 않았어요<small>주소창 옆 자물쇠 아이콘에서 마이크를 허용해 주세요</small>',
+      micMissing: '마이크를 찾지 못했어요<small>마이크를 연결하고 다시 눌러 주세요</small>',
+      micBusy: '마이크를 열 수 없어요<small>다른 프로그램이 마이크를 쓰고 있지 않은지 확인해 주세요</small>',
+      micOn: '듣고 있어요<small>노래를 부르거나, 음악을 틀어 보세요</small>',
+      other: 'English', otherLang: 'en'
+    },
+    en: {
+      title: 'Petalnote · A flower that blooms from sound', desc: 'Sing or play, and tens of thousands of tiny dots gather into a single flower.',
+      hint: 'Press any key or tap the screen to make a flower bloom<small>Keys 1–8 play do re mi fa sol la ti do</small>',
+      dock: 'Petalnote controls', inst: 'Instrument', i_handpan: 'Handpan', i_gayageum: 'Gayageum', i_harp: 'Harp', i_kalimba: 'Kalimba', i_musicbox: 'Music box',
+      midiTitle: 'Connect a MIDI keyboard', song: 'Upload a song', mic: 'Listen with mic', 'new': 'New flower', save: 'Save as image', restart: 'Play from the start',
+      pause: 'Pause', resume: 'Resume', song2: 'Another song', live: 'Play it yourself', listening: 'Listening', micStop: 'Stop listening', drop: 'Drop your song here',
+      bloomed: 'In full bloom<small>Save it, or grow a new flower</small>',
+      reading: 'Reading the song', analyzing: 'Listening to the song ',
+      badFile: 'This file can’t be opened as a song<small>Try an audio file such as mp3, wav or m4a</small>',
+      noMidi: 'This browser doesn’t support MIDI<small>Open the page in Chrome or Edge</small>',
+      midiN: function (n) { return 'MIDI · ' + n; }, midiNone: 'No MIDI', midiBlocked: 'MIDI blocked',
+      micInsecure: 'The microphone isn’t available on this address<small>Open the page over https</small>',
+      micOpening: 'Opening the microphone<small>Choose Allow if your browser asks</small>',
+      micDenied: 'Microphone access was blocked<small>Allow it from the lock icon next to the address bar</small>',
+      micMissing: 'No microphone found<small>Connect one and try again</small>',
+      micBusy: 'Couldn’t open the microphone<small>Check that no other app is using it</small>',
+      micOn: 'Listening<small>Sing, or play some music</small>',
+      other: '한국어', otherLang: 'ko'
+    }
+  };
+  function pickLang() {
+    var q = /[?&]lang=(ko|en)/.exec(location.search); if (q) return q[1];
+    try { var saved = localStorage.getItem('petalnote-lang'); if (saved === 'ko' || saved === 'en') return saved; } catch (e) {}
+    return /^ko\b/i.test(navigator.language || '') ? 'ko' : 'en';   // 한국어 브라우저가 아니면 영어로
+  }
+  var LANG = pickLang(), midiState = null;
+  function L(k) { return STR[LANG][k]; }
+  function err(k) { return '<span class="err">' + L(k).replace('<small>', '</span><small>'); }
+  function applyLang() {
+    document.documentElement.lang = LANG;
+    document.title = L('title');
+    document.querySelector('meta[name="description"]').content = L('desc');
+    document.querySelectorAll('[data-t]').forEach(function (el) { el.textContent = L(el.dataset.t); });
+    document.querySelectorAll('[data-t-title]').forEach(function (el) { el.title = L(el.dataset.tTitle); });
+    document.querySelectorAll('[data-t-aria]').forEach(function (el) { el.setAttribute('aria-label', L(el.dataset.tAria)); });
+    if (!body.classList.contains('status')) $('hint').innerHTML = L('hint');
+    $('lang').textContent = L('other'); $('lang').lang = L('otherLang');
+    $('lang').setAttribute('aria-label', LANG === 'ko' ? 'Switch to English' : '한국어로 보기');
+    if (midiState !== null) $('bMidi').textContent = typeof midiState === 'number' ? (midiState ? L('midiN')(midiState) : L('midiNone')) : L('midiBlocked');
+    if (typeof song !== 'undefined' && song) setPaused(song.paused || song.ended);
+  }
+  $('lang').onclick = function () {
+    LANG = LANG === 'ko' ? 'en' : 'ko';
+    try { localStorage.setItem('petalnote-lang', LANG); } catch (e) {}
+    applyLang();
+  };
+
+  // 아래 한 줄에 잠깐 알림을 띄운다. 빈 값이면 거두고 처음 한마디로 돌아간다
+  var statusTimer = 0;
+  function setMeta(html, sec) {
+    clearTimeout(statusTimer);
+    if (!html) { body.classList.remove('status'); setTimeout(function () { if (!body.classList.contains('status')) $('hint').innerHTML = L('hint'); }, 1000); return; }
+    $('hint').innerHTML = html; body.classList.add('status');
+    if (sec) statusTimer = setTimeout(function () { setMeta(''); }, sec * 1000);
+  }
+  function showMode(m) { $('liveRow').hidden = m !== 'live'; $('instRow').hidden = m !== 'live'; $('songRow').hidden = m !== 'song'; $('micRow').hidden = m !== 'mic'; }
+  var SAVES = ['bSave', 'bSave2', 'bSave3'];
+  function setPaused(p) {
+    $('bPause').innerHTML = p ? '<svg viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z"/></svg>' : '<svg viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"/></svg>';
+    $('bPause').setAttribute('aria-label', L(p ? 'resume' : 'pause')); $('bPause').title = L(p ? 'resume' : 'pause');
+  }
+
+  // 다 핀 순간과 새로 시작할 때 화면 쪽 반응
+  function onBloomed() {
+    if (!(song && !song.ended) && !mic) [0, 2, 4, 7, 9].forEach(function (dg, i) { setTimeout(function () { playDegree(dg, 0.55 + 0.1 * (i === 3)); }, 140 * i); });   // 도 미 솔 도 미
+    setMeta(L('bloomed'), 5);
+    SAVES.forEach(function (id) { $(id).classList.add('ready'); }); wake();
+  }
+  function onFlowerReset() { SAVES.forEach(function (id) { $(id).classList.remove('ready'); }); }
+
+  // ================= 노래 재생 =================
+  var song = null;   // { buf, name, a, design, events, idx, src, t0, paused, ended }
+  function stopSong() { if (song && song.src) { try { song.src.onended = null; song.src.stop(); } catch (e) {} song.src = null; } }
+  function songTitle(name) { return escapeHtml(name.replace(/\.[^.]+$/, '')); }
+  async function loadSong(file) {
+    var a = audio();
+    stopMic(); stopSong(); song = null; $('bar').style.width = 0; body.classList.remove('fresh');
+    if (a.state === 'suspended') a.resume();
+    body.classList.add('loading'); wake();
+    setMeta(L('reading') + '<small>' + songTitle(file.name) + '</small>');
+    var buf;
+    try { buf = await a.decodeAudioData(await file.arrayBuffer()); }
+    catch (e) { body.classList.remove('loading'); setMeta(err('badFile'), 6); return; }
+    var an = await analyze(buf, function (p) { setMeta(L('analyzing') + Math.round(p * 100) + '%<small>' + songTitle(file.name) + '</small>'); });
+    body.classList.remove('loading'); setMeta('');
+    song = { buf: buf, name: file.name, a: an };
+    playSong();
+  }
+  function playSong() {
+    if (!song) return;
+    stopSong();
+    song.design = designFrom(song.a, 'gen');
+    build(song.design); setBloom(song.design);
+    song.events = schedule(song.a, parts.length); song.idx = 0; song.paused = false; song.ended = false;
+    var an = song.a;
+    showMode('song'); setPaused(false);
+    var a = audio(), src = a.createBufferSource();
+    src.buffer = song.buf; src.connect(a.destination);
+    src.onended = function () { if (song && song.src === src) { song.ended = true; song.src = null; setPaused(true); wake(); } };
+    song.t0 = a.currentTime + 0.05; src.start(song.t0); song.src = src;
+  }
+  function togglePause() {
+    if (!song || !actx) return;
+    if (song.ended) { playSong(); return; }
+    song.paused = !song.paused; song.paused ? actx.suspend() : actx.resume(); setPaused(song.paused);
+  }
+
+  // ================= 직접 연주 =================
+  var instKey = 'handpan';
+  function currentInst() { return INST[instKey] || INST.handpan; }
+  function startLive() {
+    stopMic(); stopSong(); song = null; $('bar').style.width = 0;
+    build(liveDesign('gen')); setBloom(design);
+    showMode('live');
+  }
+  function liveNote(i, vel, sound) {
+    body.classList.remove('fresh');
+    if (song && !song.ended) { pulse = Math.max(pulse, 0.3 * vel); return; }   // 노래가 나오는 중이면 꽃을 반짝이기만
+    if (sound) pluck(i, vel);
+    note(vel);
+  }
+  var keyIdx = 0;
+  addEventListener('keydown', function (e) {
+    if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    var k = e.key.toLowerCase();
+    if (k === 'h') { body.classList.toggle('hideui'); return; }
+    if (k === ' ' || k === 'enter') {
+      if (e.target.tagName === 'BUTTON') return;   // 단추에 초점이 있으면 단추를 누른다
+      e.preventDefault();
+      if (song && !song.ended) togglePause(); else liveNote(keyIdx++, 0.8, true);
+      return;
+    }
+    // 숫자 키(위 줄·숫자 패드 모두): 1 도 2 레 3 미 4 파 5 솔 6 라 7 시 8 도, 9·0 높은 레·미
+    var dm = /^(?:Digit|Numpad)(\d)$/.exec(e.code);
+    if (dm) { var dg = (+dm[1] + 9) % 10; body.classList.remove('fresh'); if (!(song && !song.ended)) playDegree(dg, 0.8); liveNote(dg, 0.8, false); return; }
+    if (k.length === 1 && /[a-z]/.test(k)) liveNote('qwertyuiopasdfghjklzxcvbnm1234567890'.indexOf(k) % 15, 0.8, true);
+  });
+  renderer.domElement.addEventListener('pointerdown', function () { liveNote(keyIdx++, 0.8, true); });
+
+  // 악기 칩: 고르면 한 음 들려준다
+  Array.prototype.forEach.call(document.querySelectorAll('#instRow [data-inst]'), function (b) {
+    b.onclick = function () {
+      instKey = b.dataset.inst;
+      document.querySelectorAll('#instRow [data-inst]').forEach(function (x) { x.setAttribute('aria-checked', x === b ? 'true' : 'false'); });
+      pluck(keyIdx++, 0.8);
+    };
+  });
+
+  // MIDI: 건반의 세기가 그대로 note 세기
+  $('bMidi').onclick = function () {
+    if (!navigator.requestMIDIAccess) { setMeta(err('noMidi'), 6); return; }
+    navigator.requestMIDIAccess().then(function (acc) {
+      function hook() { var n = 0; acc.inputs.forEach(function (inp) { n++; inp.onmidimessage = onMidi; }); midiState = n; applyLang(); }
+      acc.onstatechange = hook; hook();
+    }, function () { midiState = 'blocked'; applyLang(); });
+  };
+  function onMidi(m) {
+    var st = m.data[0] & 0xf0, vel = m.data[2] / 127;
+    if (st === 0x90 && vel > 0) liveNote(m.data[1], 0.3 + 0.7 * vel, false);   // 소리는 건반이 낸다
+  }
+
+  // ================= 마이크로 듣기 =================
+  // 소리가 새로 시작되는 순간(온셋)과, 길게 이어지는 소리의 양으로 꽃이 자란다.
+  // 한 부분이 자란 뒤 잠깐은 다음 부분을 기다리게 해서, 계속 소리가 나면 1분 남짓에 다 핀다
+  var mic = null;
+  function stopMic() {
+    if (!mic) return;
+    mic.stream.getTracks().forEach(function (tr) { tr.stop(); });
+    try { mic.src.disconnect(); mic.mute.disconnect(); } catch (e) {}
+    mic = null;
+  }
+  async function startMic() {
+    var a = audio(); a.resume();
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { setMeta(err('micInsecure'), 6); return; }
+    setMeta(L('micOpening'));
+    var stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }); }
+    catch (e) {
+      setMeta(err((e.name === 'NotAllowedError' || e.name === 'SecurityError') ? 'micDenied' : e.name === 'NotFoundError' ? 'micMissing' : 'micBusy'), 7); return;
+    }
+    stopMic(); stopSong(); song = null; $('bar').style.width = 0;
+    var src = a.createMediaStreamSource(stream), an = a.createAnalyser(), mute = a.createGain();
+    an.fftSize = 2048; an.smoothingTimeConstant = 0; mute.gain.value = 0;
+    src.connect(an); an.connect(mute); mute.connect(a.destination);   // 듣기만 하고 스피커로는 내보내지 않는다
+    var nb = an.frequencyBinCount;
+    mic = { stream: stream, src: src, an: an, mute: mute, td: new Float32Array(an.fftSize), fd: new Float32Array(nb), prev: new Float32Array(nb),
+            top: Math.min(nb, Math.round(6000 / (a.sampleRate / an.fftSize))), hist: [], floor: 0.004, lvl: 0, acc: 0, lastGrow: -9, lastOn: -9, lastFlux: 0, dots: -1,
+            sr: a.sampleRate, ds: new Float32Array(1024), cur: null, cand: null, candN: 0, unvoiced: 0, hi: 0, lo: 0 };
+    build(liveDesign('gen')); setBloom(design);
+    showMode('mic'); body.classList.remove('fresh');
+    setMeta(L('micOn'), 5);
+  }
+  // 음 높이: 자기상관으로 목소리·악기의 기본음을 찾는다 (80~1000Hz). 또렷하지 않으면 -1
+  function pitchOf(m) {
+    var td = m.td, x = m.ds, N = x.length, sr = m.sr / 2, i, lag;
+    for (i = 0; i < N; i++) x[i] = 0.5 * (td[2 * i] + td[2 * i + 1]);   // 반으로 줄여 가볍게
+    var minL = Math.floor(sr / 1000), maxL = Math.min(Math.ceil(sr / 80), N >> 1), W = N - maxL;
+    var r = m.r || (m.r = new Float32Array(N)), best = 0;
+    var e0 = 0; for (i = 0; i < W; i++) e0 += x[i] * x[i];
+    for (lag = minL; lag <= maxL; lag++) {
+      var c = 0, e1 = 0;
+      for (i = 0; i < W; i++) { c += x[i] * x[i + lag]; e1 += x[i + lag] * x[i + lag]; }
+      r[lag] = c / (Math.sqrt(e0 * e1) + 1e-12); if (r[lag] > best) best = r[lag];
+    }
+    if (best < 0.82) return -1;
+    for (lag = minL + 1; lag < maxL; lag++)   // 옥타브 틀림을 막으려고, 가장 높은 봉우리 근처인 첫 봉우리를 고른다
+      if (r[lag] >= 0.92 * best && r[lag] >= r[lag - 1] && r[lag] >= r[lag + 1]) {
+        var a = r[lag - 1], b = r[lag], c2 = r[lag + 1], sh = (a - c2) / (2 * (a - 2 * b + c2) || 1);
+        return 69 + 12 * Math.log2(sr / (lag + sh) / 440);
+      }
+    return -1;
+  }
+  function micTick(dt, t) {
+    var m = mic, td = m.td, fd = m.fd, i;
+    m.an.getFloatTimeDomainData(td);
+    var e = 0; for (i = 0; i < td.length; i++) e += td[i] * td[i];
+    var rms = Math.sqrt(e / td.length);
+    // 바닥 소음: 조용해지면 빨리 따라 내려가고, 커질 때는 아주 천천히 따라 올라간다
+    m.floor += (rms - m.floor) * (1 - Math.exp(-dt * (rms < m.floor ? 6 : 0.03)));
+    var gate = Math.max(0.006, m.floor * 2.2);
+    var lv = clamp((20 * Math.log10(rms + 1e-9) - 20 * Math.log10(gate)) / 30, 0, 1);   // 문턱 위 30dB를 0~1로
+    m.lvl += (lv - m.lvl) * (1 - Math.exp(-dt * 18));
+    // 스펙트럼이 갑자기 늘어난 만큼 = 새 소리가 시작됨
+    m.an.getFloatFrequencyData(fd);
+    var flux = 0;
+    for (i = 2; i < m.top; i++) { var mg = Math.pow(10, fd[i] / 20), d = mg - m.prev[i]; if (d > 0) flux += d; m.prev[i] = mg; }
+    var h = m.hist; h.push(flux); if (h.length > 45) h.shift();
+    var mean = 0, sd = 0; for (i = 0; i < h.length; i++) mean += h[i]; mean /= h.length;
+    for (i = 0; i < h.length; i++) sd += (h[i] - mean) * (h[i] - mean); sd = Math.sqrt(sd / h.length);
+    var onset = h.length > 20 && flux > mean + 1.6 * sd + 1e-4 && flux > m.lastFlux && lv > 0.1 && t - m.lastOn > 0.12;
+    m.lastFlux = flux;
+    var str = 0;
+    if (onset) { m.lastOn = t; str = clamp(0.5 * (flux - mean) / (4 * sd + 1e-6) + 0.5 * lv, 0, 1); }
+    // 이어 부르기 1: 소리가 끊기지 않아도 음 높이가 바뀌어 잠깐 머물면 새 음이다
+    var pm = lv > 0.08 ? pitchOf(m) : -1;
+    if (pm > 0) {
+      m.unvoiced = 0;
+      if (m.cur === null) m.cur = pm;
+      else if (Math.abs(pm - m.cur) > 0.7) {
+        if (m.cand !== null && Math.abs(pm - m.cand) < 0.5) m.candN++; else { m.cand = pm; m.candN = 1; }
+        if (m.candN >= 3) {   // 약 50ms 머물렀다
+          m.cur = pm; m.cand = null; m.candN = 0;
+          if (!onset && t - m.lastOn > 0.1) { onset = true; m.lastOn = t; str = Math.max(str, 0.35 + 0.5 * lv); }
+        }
+      } else { m.cand = null; m.candN = 0; m.cur += (pm - m.cur) * 0.2; }   // 비브라토는 따라가기만
+    } else if ((m.unvoiced += dt) > 0.15) { m.cur = null; m.cand = null; }
+    // 이어 부르기 2: 음절 사이에 소리가 살짝 줄었다가 다시 커지면 새 음이다
+    if (lv >= m.hi) { m.hi = lv; m.lo = lv; } else if (lv < m.lo) m.lo = lv;
+    if (m.hi - m.lo > 0.1 && lv - m.lo > 0.08 && lv > 0.15) {
+      if (!onset && t - m.lastOn > 0.1) { onset = true; m.lastOn = t; str = Math.max(str, 0.3 + 0.5 * lv); }
+      m.hi = lv; m.lo = lv;
+    }
+    m.hi -= dt * 0.05;   // 오래된 최고점은 천천히 잊는다
+    m.acc += dt * m.lvl;   // 길게 끄는 소리도 쌓이면 자란다
+    if (onset) m.acc = 0;
+    // 잡힌 음은 버리지 않는다: 너무 촘촘하면 잠깐 미뤘다가 차례로 자란다 (최대 2개까지 기다림)
+    if (onset) { m.pend = Math.min(2, (m.pend || 0) + 1); m.pendS = Math.max(m.pendS || 0, str); pulse = Math.max(pulse, 0.06 + (notes >= parts.length ? 0.28 : 0.12) * str); }
+    else if (m.acc > 0.9 && !m.pend) { m.pend = 1; m.pendS = m.lvl; }
+    var gap = clamp(12 / Math.max(1, parts.length), 0.25, 0.6);
+    if (m.pend && t - m.lastGrow >= gap) {
+      if (notes < parts.length) note(0.4 + 0.6 * Math.max(m.pendS, m.lvl));
+      m.pend--; m.pendS = 0; m.lastGrow = t; m.acc = 0;
+    }
+    var dots = Math.round(m.lvl * 5);
+    if (dots !== m.dots) { m.dots = dots; Array.prototype.forEach.call($('micMeter').children, function (el, k) { el.classList.toggle('on', k < dots); }); }
+    return m.lvl;
+  }
+  $('bMic').onclick = startMic;
+  $('bMicStop').onclick = function () { stopMic(); startLive(); };
+  $('bNew3').onclick = function () { build(liveDesign('gen')); setBloom(design); if (mic) { mic.acc = 0; mic.lastGrow = -9; } };
+
+  // ================= 단추·끌어다 놓기 =================
+  function pickSong() { audio(); $('file').click(); }
+  $('bSong').onclick = pickSong; $('bSong2').onclick = pickSong;
+  $('file').onchange = function () { if (this.files[0]) loadSong(this.files[0]); this.value = ''; };
+  $('bNew').onclick = function () { audio(); startLive(); };
+  $('bLive').onclick = function () { audio(); startLive(); };
+  $('bRestart').onclick = function () { audio(); playSong(); };
+  $('bPause').onclick = togglePause;
+  function save() {
+    renderer.domElement.toBlob(function (b) {
+      var a = document.createElement('a'); a.href = URL.createObjectURL(b);
+      a.download = 'Petalnote_' + (song ? song.name.replace(/\.[^.]+$/, '') : (LANG === 'ko' ? designLabel(design).replace(/ \(.*\)/, '') : 'flower')) + '.png'; a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+    }, 'image/png');
+  }
+  SAVES.forEach(function (id) { $(id).onclick = save; });
+  var dragN = 0;
+  addEventListener('dragenter', function (e) { e.preventDefault(); dragN++; body.classList.add('dragging'); });
+  addEventListener('dragleave', function () { if (--dragN <= 0) { dragN = 0; body.classList.remove('dragging'); } });
+  addEventListener('dragover', function (e) { e.preventDefault(); });
+  addEventListener('drop', function (e) {
+    e.preventDefault(); dragN = 0; body.classList.remove('dragging');
+    var f = e.dataTransfer.files[0]; if (f) { audio(); loadSong(f); }
+  });
+
+  // 가만히 3초 있으면 조작 줄이 물러나고 꽃만 남는다. 손이 닿으면 다시 떠오른다
+  var idleTimer = 0;
+  function wake() {
+    body.classList.remove('idle'); clearTimeout(idleTimer);
+    idleTimer = setTimeout(function () {
+      if (body.classList.contains('fresh') || body.classList.contains('loading') || $('dock').matches(':hover') || $('dock').contains(document.activeElement) || (song && (song.paused || song.ended))) { wake(); return; }
+      body.classList.add('idle');
+    }, 3000);
+  }
+  ['pointermove', 'pointerdown', 'keydown', 'focusin'].forEach(function (ev) { addEventListener(ev, wake, { passive: true }); });
+
+  // ================= 돌리기 =================
+  function place(t) {
+    var ang = 0.42 * Math.sin(t * 0.16);
+    var dist = 3.55 - 0.22 * bloomLevel;   // 다 피면 조금 다가간다
+    cam.position.set(Math.sin(ang) * dist, 0.12 + 0.08 * Math.sin(t * 0.11), Math.cos(ang) * dist);
+    cam.lookAt(0, -0.05, 0);
+    group.rotation.z = 0.012 * Math.sin(t * 0.7);
+  }
+  var lastT = now(), lastSec = -1;
+  function loop() {
+    var t = now(), dt = t - lastT; lastT = t;
+    var breath = 0;
+    if (song && song.events && !song.paused && actx) {
+      var st = actx.currentTime - song.t0;
+      while (song.idx < song.events.length && song.events[song.idx].t <= st) {
+        var e = song.events[song.idx++];
+        if (e.grow) note(0.4 + 0.6 * e.s); else pulse = Math.max(pulse, 0.05 + 0.18 * e.s);
+      }
+      var a = song.a, fi = clamp(Math.floor(st * a.fps), 0, a.rms.length - 1);
+      breath = st >= 0 && !song.ended ? a.rms[fi] : 0;
+      var cur = song.ended ? a.dur : clamp(st, 0, a.dur);
+      $('bar').style.width = cur / a.dur * 100 + '%';
+      if (Math.floor(cur) !== lastSec) { lastSec = Math.floor(cur); $('time').textContent = fmtTime(cur) + ' / ' + fmtTime(a.dur); }
+    }
+    if (mic) breath = 0.6 * micTick(dt, t);
+    pulse *= Math.exp(-dt * 4);
+    if (finaleAt && t >= finaleAt) finale(t);
+    bloomLevel += (bloomTarget - bloomLevel) * (1 - Math.exp(-dt * (bloomTarget ? 0.6 : 4)));
+    [core, halo].forEach(function (m) { m.uniforms.uBloom.value = bloomLevel; });
+    pollenMat.uniforms.uTime.value = t;
+    place(t);
+    var fl = Math.max(0, 1 - (t - flashT) * 1.2) * flashAmp + pulse;
+    halo.uniforms.uAlpha.value = HALO_A * (0.8 + 0.7 * breath) * (1 + 0.5 * bloomLevel);   // 소리가 클수록 빛 번짐이 짙다
+    [core, halo].forEach(function (m) { m.uniforms.uTime.value = t; m.uniforms.uFlash.value = fl; });
+    renderer.render(scene, cam);
+    requestAnimationFrame(loop);
+  }
+  applyLang();
+  startLive();
+  wake();
+  loop();
+
+  // 시험용
+  window.__jk = { analyze: analyze, designFrom: designFrom, schedule: schedule, makeFlower: makeFlower, build: build, note: note, get parts() { return parts.length; }, get song() { return song; }, get mic() { return mic; }, get notes() { return notes; } };
+})();
+</script>
+</body>
+</html>
