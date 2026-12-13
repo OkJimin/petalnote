@@ -1446,7 +1446,7 @@
     var tall = cam.aspect < 0.8;   // 세로 화면(폰)이면 조금 물러서서 꽃을 화면 위쪽에 둔다
     var dist = 3.55 + (tall ? 0.45 : 0) - 0.22 * bloomLevel;   // 다 피면 조금 다가간다
     cam.position.set(Math.sin(ang) * dist, 0.12 + 0.08 * Math.sin(t * 0.11), Math.cos(ang) * dist);
-    cam.lookAt(0, tall ? -0.42 : -0.05, 0);
+    cam.lookAt(0, tall ? -0.3 : -0.05, 0);
     group.rotation.z = 0.012 * Math.sin(t * 0.7);
   }
   var lastT = now(), lastSec = -1;
