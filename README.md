@@ -21,4 +21,4 @@
 이 저장소의 코드와 디자인은 공개되어 있지만 오픈소스가 아닙니다. 허락 없이 복제·수정·배포할 수 없습니다.
 The code and design here are visible but not open source. Please do not copy, modify or redistribute without permission.
 
-사용한 외부 자료 · Third-party: [three.js](https://threejs.org) (MIT), [Pretendard](https://github.com/orioncactus/pretendard) (SIL OFL 1.1).
+사용한 외부 자료 · Third-party: [three.js](https://threejs.org) (MIT), [Noto Sans KR·JP](https://fonts.google.com/noto) (SIL OFL 1.1).
