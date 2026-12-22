@@ -91,6 +91,8 @@
   @media (max-width: 359px) { .main button:not(.icon):not(.slim) svg { display: none; } }
   @media (prefers-reduced-motion: reduce) { * { transition-duration: 0.01ms !important; animation: none !important; } }
 </style>
+<style>header,#dock,#scrim,#drop p{zoom:var(--z,1)}</style>
+<script>var uiZ=1;(function(){function f(){uiZ=Math.max(1,Math.min(innerWidth/1440,innerHeight/810))||1;document.documentElement.style.setProperty('--z',uiZ.toFixed(3))}addEventListener('resize',f);f()})()</script>
 </head>
 <body class="fresh">
 <div id="scrim"></div>
