@@ -60,7 +60,6 @@
   #foot { justify-self: stretch; position: relative; display: flex; justify-content: center; align-items: center; margin-bottom: -6px; line-height: 20px; white-space: nowrap; }
   #more { pointer-events: auto; color: var(--ink); font-size: 15px; font-weight: 500; padding: 6px 12px; text-decoration: none; }
   #more:hover { text-decoration: underline; text-underline-offset: 3px; }
-  #credit { position: absolute; right: clamp(4px, 2vw, 28px); margin: 0; font-size: 12px; opacity: 0.65; }
   #bar { position: fixed; left: 0; bottom: 0; height: 2px; width: 0; background: rgb(var(--bloom)); transition: background-color 1.6s var(--ease); }
 
   /* 가만히 있으면 꽃만 남는다 */
@@ -88,10 +87,8 @@
     .slim span { display: none; }
     .meter { padding: 0 6px 0 2px; }
     #more { padding: 6px 8px; }
-    #credit { position: static; }
-    #credit span { display: none; }
   }
-  @media (max-width: 359px) { .main button:not(.icon):not(.slim) svg { display: none; } #credit { display: none; } }
+  @media (max-width: 359px) { .main button:not(.icon):not(.slim) svg { display: none; } }
   @media (prefers-reduced-motion: reduce) { * { transition-duration: 0.01ms !important; animation: none !important; } }
 </style>
 </head>
@@ -129,7 +126,7 @@
     <button id="bNew3" class="slim" data-t-title="new" data-t-aria="new"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.2"/><circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="19" r="1.6"/><circle cx="5" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/><circle cx="7" cy="7" r="1"/><circle cx="17" cy="7" r="1"/><circle cx="7" cy="17" r="1"/><circle cx="17" cy="17" r="1"/></svg><span data-t="new"></span></button>
     <button id="bSave3" class="icon" data-t-title="save" data-t-aria="save"><svg viewBox="0 0 24 24"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg></button>
   </div>
-  <div id="foot"><a id="more" href="https://okjimin.pages.dev/" target="_blank" rel="noopener" title="OkJimin의 다른 작품 보기">@okjimin</a><p id="credit">© 2026<span> OkJimin</span></p></div>
+  <div id="foot"><a id="more" href="https://okjimin.pages.dev/" target="_blank" rel="noopener" title="OkJimin의 다른 작품 보기">@okjimin</a></div>
   <input id="file" type="file" accept="audio/*" hidden>
 </footer>
 <div id="bar"></div>
